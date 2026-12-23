@@ -1,5 +1,5 @@
 // Set this to the deployed Worker URL (without a trailing slash).
-const API_BASE = window.API_BASE || 'https://notigift-bot.YOUR-SUBDOMAIN.workers.dev';
+const API_BASE = window.API_BASE || 'notigift-bot.xdezzzka.workers.dev';
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
