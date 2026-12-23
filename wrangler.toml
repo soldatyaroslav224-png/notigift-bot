@@ -8,10 +8,10 @@ crons = ["* * * * *"]
 [[d1_databases]]
 binding = "DB"
 database_name = "notigift-db"
-database_id = "PASTE_YOUR_D1_DATABASE_ID_HERE"
+database_id = "4fbac168-c1f0-411e-9e3e-c306a6d7247c"
 
 [vars]
 WEBAPP_URL = "https://notigift-app.pages.dev"
 GRAM_TO_USD = "0.72"
 GRAM_TO_STARS = "48.3"
-ALLOWED_USER_IDS = "PASTE_YOUR_TELEGRAM_ID"
+ALLOWED_USER_IDS = "5075838638"
