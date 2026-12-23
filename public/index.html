@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+  <meta name="theme-color" content="#0c0918">
+  <title>NotiGift · Tracker</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand"><span>💎</span><strong>NotiGift</strong><span class="muted">Tracker</span></div>
+      <div class="top-actions"><button class="icon-btn" id="btnHelp" aria-label="Помощь">✨</button><span class="online">● Онлайн</span></div>
+    </header>
+    <main class="content">
+      <section class="tab-panel active" id="tab-feed">
+        <div class="feed-controls">
+          <button class="button secondary" id="btnSort">↕️ <span id="sortLabel">Сначала новые</span></button>
+          <button class="button secondary" id="btnCardSettings" aria-label="Настройки карточек">⚙️</button>
+          <button class="button secondary" id="btnSync" aria-label="Обновить">🔄</button>
+        </div>
+        <input class="input" id="feedSearch" placeholder="Номер, коллекция или узор">
+        <div class="subtext" id="feedMessage">Обновляется каждые 10 секунд</div>
+        <div class="pills" id="feedMarkets">
+          <button class="pill active" data-market="all">Все</button>
+          <button class="pill" data-market="telegram">Telegram</button>
+          <button class="pill" data-market="mrkt">MRKT</button>
+          <button class="pill" data-market="portals">Portals</button>
+          <button class="pill" data-market="fragment">Fragment</button>
+        </div>
+        <div class="feed-list" id="feedList"></div>
+      </section>
+
+      <section class="tab-panel" id="tab-filters">
+        <h1>Новый фильтр</h1>
+        <div class="card stack">
+          <label>Название<input class="input" id="fName" value="Новый фильтр"></label>
+          <label class="switch-row">Уведомления по фильтру<input type="checkbox" id="fEnabled" checked></label>
+          <label>Коллекции<input class="input" id="fCollections" placeholder="Через запятую; пусто = любая"></label>
+          <label>Модели<input class="input" id="fModels" placeholder="Например: Satis-fire, Viking"></label>
+          <label>Фоны<input class="input" id="fBackdrops" placeholder="Например: Grape, Emerald"></label>
+          <label>Узоры<input class="input" id="fPatterns" placeholder="Например: Dessert, Jewel"></label>
+        </div>
+        <div class="card stack">
+          <label>Цена, GRAM <div class="columns"><input class="input" id="fMinPrice" type="number" step="0.01" placeholder="От"><input class="input" id="fMaxPrice" type="number" step="0.01" placeholder="До"></div></label>
+          <label>Номера <input class="input" id="fNumbers" placeholder="7777, 1-100"></label>
+          <label class="switch-row">Только редкие номера<input type="checkbox" id="fRare"></label>
+          <label>Минимум ниже флора, %<select class="input" id="fBelowFloor"><option value="0">Любой</option><option value="5">5%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option></select></label>
+          <label>Монохром<select class="input" id="fMono"><option value="any">Любой</option><option value="only">Только</option><option value="without">Без</option></select></label>
+          <div><label>Маркеты</label><div class="pills" id="fMarkets">
+            <button type="button" class="pill" data-market="telegram">Telegram</button><button type="button" class="pill" data-market="mrkt">MRKT</button><button type="button" class="pill" data-market="portals">Portals</button><button type="button" class="pill" data-market="fragment">Fragment</button>
+          </div><span class="subtext">Ничего не выбрано — все маркеты</span></div>
+        </div>
+        <button class="button primary full" id="btnCreateFilter">Создать фильтр</button>
+        <div class="stack" id="savedFilters"></div>
+      </section>
+
+      <section class="tab-panel" id="tab-analytics">
+        <p class="subtext">Продажи, объёмы и оценка подарков</p>
+        <div class="card stack">
+          <h2>🔍 Оценка подарка</h2>
+          <div class="columns"><input class="input" id="valuateInput" placeholder="t.me/nft/PlushPepe-123"><button class="button primary" id="btnValuate">Оценить</button></div>
+          <div id="valuateResult"></div>
+        </div>
+        <div class="pills" id="analyticsPeriod"><button class="pill active" data-period="24h">24 часа</button><button class="pill" data-period="7d">7 дней</button><button class="pill" data-period="30d">30 дней</button></div>
+        <div class="kpis">
+          <div class="card"><small>Продажи</small><strong id="kpiSales">0</strong></div><div class="card"><small>Объём, GRAM</small><strong id="kpiVol">0</strong></div>
+          <div class="card"><small>Средняя продажа</small><strong id="kpiAvg">0</strong></div><div class="card"><small>Новые листинги</small><strong id="kpiNew">0</strong></div>
+        </div>
+      </section>
+
+      <section class="tab-panel" id="tab-profile">
+        <div class="card stack"><div class="profile-head"><div class="avatar" id="profileAvatar">N</div><div><strong id="profileName">notigiftbot</strong><div class="badge">Приватный доступ</div></div></div>
+          <div class="stats"><div><strong id="statFound">0</strong><small>найдено</small></div><div><strong id="statFilters">0</strong><small>фильтров</small></div><div><strong id="statMarkets">4</strong><small>маркета</small></div></div>
+        </div>
+        <div class="card stack"><h2>🔔 Последние находки</h2><div id="recentFinds" class="subtext">Пока нет отправленных алертов.</div></div>
+      </section>
+    </main>
+    <nav class="bottom-nav">
+      <button class="nav-btn active" data-tab="feed">⚡️<span>Лента</span></button><button class="nav-btn" data-tab="filters">🎯<span>Фильтры</span></button><button class="nav-btn" data-tab="analytics">📊<span>Аналитика</span></button><button class="nav-btn" data-tab="profile">👤<span>Профиль</span></button>
+    </nav>
+  </div>
+  <div class="modal hidden" id="modalCardView"><div class="sheet"><header><h2>Вид карточки</h2><button class="close-btn" data-close="modalCardView">✕</button></header>
+    <label class="switch-row">Номер подарка<input type="checkbox" id="optNum" checked></label><label class="switch-row">Цена в Stars<input type="checkbox" id="optStars" checked></label><label class="switch-row">Цена в USDT<input type="checkbox" id="optUsdt" checked></label><label class="switch-row">Флор коллекции<input type="checkbox" id="optColFloor" checked></label><button class="button primary full" id="btnApplyCardView">Применить</button>
+  </div></div>
+  <div class="modal hidden" id="modalHelp"><div class="sheet"><header><h2>✨ NotiGift</h2><button class="close-btn" data-close="modalHelp">✕</button></header>
+    <p><b>📉 Ниже флора</b><br><span class="subtext">Настраивай алерты на лоты дешевле флора модели.</span></p><p><b>🔍 Оценка по ссылке</b><br><span class="subtext">Отправь t.me/nft/... в чат или во вкладку «Аналитика».</span></p><p><b>🛒 Покупка</b><br><span class="subtext">Кнопка «Купить» открывает страницу лота.</span></p><button class="button primary full" data-close="modalHelp">Понятно</button>
+  </div></div>
+  <script src="./app.js"></script>
+</body>
+</html>
