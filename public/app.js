@@ -1,4 +1,4 @@
-const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev';
+const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev'.replace(/\/+$/, '');
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
@@ -31,10 +31,10 @@ async function apiFetch(path, options = {}) {
   const text = await response.text();
   let data;
   try {
-    data = JSON.parse(text);
+    data = text ? JSON.parse(text) : {};
   } catch {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    throw new Error('Invalid JSON response');
+    throw new Error('Сервер вернул некорректный JSON');
   }
   if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
   return data;
@@ -68,15 +68,15 @@ async function loadFeed() {
 }
 function renderMarketStatuses(markets) {
   const status = document.getElementById('marketStatuses');
-  status.textContent = markets.map((market) => {
-    const name = labels[market.market] || market.market;
-    const icon = market.ok
-      ? '🟢'
-      : /(?:TOKEN|AUTH) is not configured/i.test(market.last_error || '')
-        ? '⚪️'
-        : '🔴';
-    return `${icon} ${name}`;
-  }).join(' · ');
+  status.textContent = markets.length
+    ? markets.map((market) => {
+      const name = labels[market.market] || market.market;
+      const ok = market.ok === true || Number(market.ok) === 1;
+      const needsKey = /not configured|не настроен/i.test(market.last_error || '');
+      const icon = ok ? '🟢' : needsKey ? '⚪️' : '🔴';
+      return `${icon} ${name}${needsKey ? ' · нужен ключ' : !ok ? ' · ошибка' : ''}`;
+    }).join(' · ')
+    : 'Статусы маркетов пока недоступны';
 }
 function renderFeed(items) {
   const list = document.getElementById('feedList');

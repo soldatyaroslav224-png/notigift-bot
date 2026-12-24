@@ -174,7 +174,7 @@ async function handleIngest(request: Request, env: Env): Promise<Response> {
 
 async function authenticate(request: Request, env: Env): Promise<TgUser | null> {
   const initData = request.headers.get('X-Telegram-Init-Data') || '';
-  const user = await verifyInitData(initData, env.BOT_TOKEN);
+  const user = await verifyInitData(initData, env.BOT_TOKEN.trim());
   return user && isUserAllowed(env, user.id) ? user : null;
 }
 
