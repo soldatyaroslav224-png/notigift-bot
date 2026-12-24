@@ -14,8 +14,6 @@ function stripTags(html: string): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-let fragmentRotation = 0;
-
 function decodeHtml(value: string): string {
   return value
     .replace(/&amp;/gi, '&')
@@ -72,7 +70,7 @@ export function parseFragmentPage(html: string, requestedSlug = 'plushpepe'): Fr
   let linksFound = 0;
   let match: RegExpExecArray | null;
   while ((match = anchorRegex.exec(html)) !== null) {
-    const href = match[1].match(/href=["'](https:\/\/fragment\.com)?\/gift\/([a-z0-9-]+)["']/i);
+    const href = match[1].match(/href=["'](https:\/\/fragment\.com)?\/gift\/([a-z0-9-]+)(?:\?[^"']*)?["']/i);
     if (!href) continue;
     linksFound++;
     const giftSlug = href[2];
@@ -144,9 +142,9 @@ export async function fetchFragmentListings(env: Env): Promise<ScrapeResult> {
     .slice(0, 6);
   let slugs = configuredSlugs;
   if (slugs.length === 0) {
-    const popularSlugs = POPULAR_COLLECTIONS.map(({ slug }) => slug);
-    slugs = Array.from({ length: 6 }, (_, index) => popularSlugs[(fragmentRotation + index) % popularSlugs.length]);
-    fragmentRotation = (fragmentRotation + slugs.length) % popularSlugs.length;
+    const popular = POPULAR_COLLECTIONS.map(({ slug }) => slug);
+    const start = Math.floor(Date.now() / 60_000) * 3;
+    slugs = Array.from({ length: 3 }, (_, i) => popular[(start + i) % popular.length]);
   }
   const urls = slugs.map((slug) => `https://fragment.com/gifts/${encodeURIComponent(slug)}?filter=sale&sort=listed`);
   const items: ListingInput[] = [];
@@ -179,7 +177,7 @@ export async function fetchMrktListings(env: Env): Promise<ScrapeResult> {
     return { market: 'mrkt', ok: false, items: [], error: 'MRKT_TOKEN is not configured' };
   }
   try {
-    const response = await fetch('https://api.tgmrkt.io/api/v1/gifts/saling', {
+    const response = await fetch('https://api.tgmrkt.io/api/v1/feed', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -192,15 +190,16 @@ export async function fetchMrktListings(env: Env): Promise<ScrapeResult> {
         modelNames: [],
         backdropNames: [],
         symbolNames: [],
-        ordering: null,
+        type: ['listing'],
+        ordering: 'Latest',
         lowToHigh: false,
         count: 20,
         cursor: '',
       }),
     });
     if (!response.ok) return { market: 'mrkt', ok: false, items: [], error: `HTTP ${response.status}` };
-    const data = await response.json() as { gifts?: any[] };
-    const rows = Array.isArray(data.gifts) ? data.gifts : [];
+    const data = await response.json() as { items?: any[] };
+    const rows = (data.items || []).filter((e) => e.gift).map((e) => ({ ...e.gift, salePrice: e.amount || e.gift.salePrice }));
     const items = rows.map((gift): ListingInput => {
       const collection = String(gift.collectionName || gift.title || 'Gift');
       const number = Number(gift.number || gift.giftNumber || 0);
@@ -219,7 +218,7 @@ export async function fetchMrktListings(env: Env): Promise<ScrapeResult> {
         pattern_rarity: Number(gift.symbolRarityPerMille ? gift.symbolRarityPerMille / 10 : gift.symbolRarity || 0),
         price_gram: Number(price.toFixed(2)),
         image_url: gift.photoUrl || gift.imageUrl || '',
-        buy_url: buildBuyUrl('mrkt', collection, number),
+        buy_url: gift.id ? `https://t.me/mrkt/app?startapp=${String(gift.id).replace(/-/g, '')}` : buildBuyUrl('mrkt', collection, number),
         tg_url: buildTgNftUrl(collection, number),
         listed_at: Math.floor(Date.now() / 1000),
       };
@@ -239,7 +238,7 @@ export async function fetchPortalsListings(env: Env): Promise<ScrapeResult> {
       ? env.PORTALS_AUTH
       : `tma ${env.PORTALS_AUTH}`;
     const response = await fetch(
-      'https://portals-market.com/api/nfts/search?offset=0&limit=20&sort_by=listed_at+desc&status=listed',
+      'https://portal-market.com/api/nfts/search?offset=0&limit=20&sort_by=listed_at+desc&status=listed',
       { headers: { Authorization: authHeader, Accept: 'application/json', 'User-Agent': 'Mozilla/5.0' } },
     );
     if (!response.ok) return { market: 'portals', ok: false, items: [], error: `HTTP ${response.status}` };
@@ -267,7 +266,7 @@ export async function fetchPortalsListings(env: Env): Promise<ScrapeResult> {
         price_gram: Number(gift.price || 0),
         collection_floor: Number(gift.floor_price || 0),
         image_url: gift.photo_url || '',
-        buy_url: buildBuyUrl('portals', collection, number),
+        buy_url: gift.id ? `https://t.me/portals/market?startapp=gift_${gift.id}` : buildBuyUrl('portals', collection, number),
         tg_url: buildTgNftUrl(collection, number),
         listed_at: gift.listed_at ? Math.floor(new Date(gift.listed_at).getTime() / 1000) : Math.floor(Date.now() / 1000),
       };

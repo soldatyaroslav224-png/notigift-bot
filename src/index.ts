@@ -1,7 +1,8 @@
 import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser } from './auth';
-import { handleBotUpdate, sendListingAlert, type FloorSummary } from './bot';
-import { matchesFilter, type FilterRow, type ListingInput } from './filters';
-import { buildBuyUrl, buildTgNftUrl, parseGiftLink } from './markets';
+import { handleBotUpdate } from './bot';
+import type { ListingInput } from './filters';
+import { ingestListings } from './ingest';
+import { parseGiftLink } from './markets';
 import { POPULAR_COLLECTIONS } from './catalog';
 import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers';
 
@@ -29,128 +30,6 @@ function validListing(value: unknown): value is ListingInput {
     && typeof item.backdrop === 'string'
     && typeof item.pattern === 'string'
     && Number.isFinite(item.price_gram) && Number(item.price_gram) > 0;
-}
-
-async function updateUnifiedFloor(env: Env, item: ListingInput): Promise<FloorSummary & {
-  floor_gram: number;
-  collection_floor_gram: number;
-  floor_known: boolean;
-}> {
-  const existing = await env.DB.prepare(
-    'SELECT * FROM model_floors WHERE collection = ? AND model = ? LIMIT 1',
-  ).bind(item.collection, item.model).first<any>();
-  const floors: Record<string, number | null> = {
-    floor_portals: existing?.floor_portals ?? null,
-    floor_telegram: existing?.floor_telegram ?? null,
-    floor_mrkt: existing?.floor_mrkt ?? null,
-    floor_fragment: existing?.floor_fragment ?? null,
-  };
-  const floorKnown = Object.values(floors).some((value) =>
-    typeof value === 'number' && value > 0 && Number.isFinite(value))
-    || (Number.isFinite(existing?.floor_gram) && existing.floor_gram > 0)
-    || Boolean(item.model_floor && item.model_floor > 0);
-  const key = `floor_${item.market}`;
-  floors[key] = Math.min(floors[key] ?? Infinity, item.price_gram);
-  const values = Object.values(floors).filter((value): value is number =>
-    typeof value === 'number' && value > 0 && Number.isFinite(value));
-  const floor = values.length ? Math.min(...values) : item.price_gram;
-  const collectionFloor = item.collection_floor && item.collection_floor > 0
-    ? item.collection_floor
-    : existing?.collection_floor_gram ?? 0;
-  await env.DB.prepare(
-    `INSERT INTO model_floors
-       (collection, model, floor_gram, collection_floor_gram, floor_portals, floor_telegram, floor_mrkt, floor_fragment, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())
-     ON CONFLICT(collection, model) DO UPDATE SET
-       floor_gram = excluded.floor_gram, collection_floor_gram = excluded.collection_floor_gram,
-       floor_portals = excluded.floor_portals, floor_telegram = excluded.floor_telegram,
-       floor_mrkt = excluded.floor_mrkt, floor_fragment = excluded.floor_fragment, updated_at = unixepoch()`,
-  ).bind(
-    item.collection, item.model, Number(floor.toFixed(2)), Number(collectionFloor.toFixed(2)),
-    floors.floor_portals, floors.floor_telegram, floors.floor_mrkt, floors.floor_fragment,
-  ).run();
-  return {
-    floor_gram: Number(floor.toFixed(2)),
-    collection_floor_gram: Number(collectionFloor.toFixed(2)),
-    floor_known: floorKnown,
-    floor_portals: floors.floor_portals,
-    floor_telegram: floors.floor_telegram,
-    floor_mrkt: floors.floor_mrkt,
-    floor_fragment: floors.floor_fragment,
-  };
-}
-
-async function ingestListings(
-  env: Env,
-  items: ListingInput[],
-): Promise<{ inserted: number; alerted: number; alert_failures: number }> {
-  const activeFilters = (await env.DB.prepare('SELECT * FROM filters WHERE enabled = 1').all<FilterRow>()).results || [];
-  const allowedUsers = getAllowedUserIds(env);
-  let inserted = 0;
-  let alerted = 0;
-  let alertFailures = 0;
-
-  for (const raw of items) {
-    const id = raw.id || `${raw.market}-${raw.collection.replace(/\s+/g, '').toLowerCase()}-${raw.gift_number}`;
-    const exists = await env.DB.prepare('SELECT id FROM listings WHERE id = ?').bind(id).first();
-
-    const floors = await updateUnifiedFloor(env, raw);
-    const modelFloor = raw.model_floor && raw.model_floor > 0 ? raw.model_floor : floors.floor_gram;
-    const collectionFloor = raw.collection_floor && raw.collection_floor > 0
-      ? raw.collection_floor
-      : floors.collection_floor_gram;
-    const buyUrl = buildBuyUrl(raw.market, raw.collection, raw.gift_number, raw.buy_url);
-    const tgUrl = raw.tg_url || buildTgNftUrl(raw.collection, raw.gift_number);
-    const listedAt = raw.listed_at || Math.floor(Date.now() / 1000);
-    if (!exists) {
-      await env.DB.prepare(
-        `INSERT INTO listings
-         (id, market, collection, gift_number, model, model_rarity, backdrop, backdrop_rarity,
-          pattern, pattern_rarity, price_gram, model_floor, collection_floor, is_monochrome,
-          image_url, buy_url, tg_url, listed_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      ).bind(
-        id, raw.market, raw.collection, raw.gift_number, raw.model, raw.model_rarity ?? 0,
-        raw.backdrop, raw.backdrop_rarity ?? 0, raw.pattern, raw.pattern_rarity ?? 0,
-        raw.price_gram, modelFloor, collectionFloor, raw.is_monochrome ? 1 : 0,
-        raw.image_url || '', buyUrl, tgUrl, listedAt,
-      ).run();
-      inserted++;
-    }
-
-    const enriched: ListingInput = {
-      ...raw, id, model_floor: modelFloor, collection_floor: collectionFloor,
-      floor_is_baseline: !floors.floor_known,
-      buy_url: buyUrl, tg_url: tgUrl, listed_at: listedAt,
-    };
-    const recipients = new Map<number, { reason: string; filterId: number }>();
-    for (const filter of activeFilters) {
-      if (filter.user_id !== 0 && !allowedUsers.includes(filter.user_id)) continue;
-      const match = matchesFilter(enriched, filter);
-      if (!match.ok) continue;
-      const filterRecipients = filter.user_id === 0 ? allowedUsers : [filter.user_id];
-      for (const recipient of filterRecipients) {
-        if (!recipients.has(recipient)) recipients.set(recipient, { reason: match.reason, filterId: filter.id });
-      }
-    }
-    for (const [recipient, { reason, filterId }] of recipients) {
-      const duplicate = await env.DB.prepare(
-        'SELECT 1 FROM sent_alerts WHERE listing_id = ? AND user_id = ?',
-      ).bind(id, recipient).first();
-      if (duplicate) continue;
-      try {
-        await sendListingAlert(env, recipient, enriched, reason, floors);
-        await env.DB.prepare(
-          'INSERT OR IGNORE INTO sent_alerts (listing_id, user_id, filter_id, reason) VALUES (?, ?, ?, ?)',
-        ).bind(id, recipient, filterId, reason).run();
-        alerted++;
-      } catch (error) {
-        alertFailures++;
-        console.error('Listing alert delivery failed:', { listingId: id, userId: recipient, error });
-      }
-    }
-  }
-  return { inserted, alerted, alert_failures: alertFailures };
 }
 
 async function handleIngest(request: Request, env: Env): Promise<Response> {
@@ -186,12 +65,12 @@ async function handleIngest(request: Request, env: Env): Promise<Response> {
     ).run();
   }
   const result = await ingestListings(env, listings);
-  await env.DB.prepare(
-    `INSERT INTO market_status (market, ok, last_sync, last_count, last_error)
-     VALUES ('telegram', 1, unixepoch(), ?, '')
-     ON CONFLICT(market) DO UPDATE SET ok = 1, last_sync = unixepoch(),
-       last_count = excluded.last_count, last_error = ''`,
-  ).bind(listings.filter((item) => (item as ListingInput).market === 'telegram').length).run();
+  for (const market of new Set((listings as ListingInput[]).map((item) => item.market))) {
+    await env.DB.prepare(
+      `INSERT INTO market_status (market, ok, last_sync, last_count, last_error) VALUES (?, 1, unixepoch(), ?, '')
+       ON CONFLICT(market) DO UPDATE SET ok = 1, last_sync = unixepoch(), last_count = excluded.last_count, last_error = ''`,
+    ).bind(market, (listings as ListingInput[]).filter((item) => item.market === market).length).run();
+  }
   return json({ ok: true, ...result });
 }
 

@@ -128,6 +128,13 @@ function renderFeed(items) {
       </div></div>${floor}</article>`;
   }).join('');
 }
+document.getElementById('feedList').addEventListener('click', (event) => {
+  const link = event.target.closest('a.buy-btn');
+  if (link && tg && link.href.startsWith('https://t.me/')) {
+    event.preventDefault();
+    tg.openTelegramLink(link.href);
+  }
+});
 document.querySelectorAll('#feedMarkets .pill').forEach((pill) => pill.addEventListener('click', () => {
   document.querySelectorAll('#feedMarkets .pill').forEach((item) => item.classList.remove('active'));
   pill.classList.add('active');

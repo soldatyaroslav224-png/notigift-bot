@@ -95,6 +95,9 @@ export async function sendListingAlert(
 }
 
 export async function sendStartMenu(env: Env, chatId: number, username: string): Promise<unknown> {
+  await env.DB.prepare(
+    "INSERT INTO filters (user_id, name) SELECT ?, 'Все новые лоты' WHERE NOT EXISTS (SELECT 1 FROM filters WHERE user_id = ?)",
+  ).bind(chatId, chatId).run();
   const filterStats = await env.DB.prepare(
     'SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM filters WHERE user_id = ? OR user_id = 0',
   ).bind(chatId).first<{ total: number; active: number }>();
