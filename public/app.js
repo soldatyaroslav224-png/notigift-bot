@@ -1,4 +1,4 @@
-const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev';
+const API_BASE = '';
 const DEFAULT_COLLECTIONS = [
   'Plush Pepe', "Durov's Cap", 'Precious Peach', 'Scared Cat', 'Astral Shard',
   'Loot Bag', 'Perfume Bottle', 'Swiss Watch', 'Genie Lamp', 'Vintage Cigar',
@@ -34,7 +34,8 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
 const fmt = (value, digits = 2) => Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: digits });
 
 async function apiFetch(path, opts = {}) {
-  const url = `${API_BASE}${path}`;
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  const url = `${API_BASE}${cleanPath}`;
   const headers = {
     ...opts.headers,
     'X-Telegram-Init-Data': tg?.initData || '',
@@ -74,7 +75,7 @@ const selectedTab = new URLSearchParams(location.search).get('tab');
 if (['feed', 'filters', 'analytics', 'profile'].includes(selectedTab)) switchTab(selectedTab);
 
 async function loadFeed() {
-  const query = new URLSearchParams({ market: state.market, sort: state.sort, q: state.query });
+  const query = new URLSearchParams({ market: state.market || 'all', sort: state.sort, q: state.query });
   const list = document.getElementById('feedList');
   try {
     const data = await apiFetch(`/api/feed?${query}`);
