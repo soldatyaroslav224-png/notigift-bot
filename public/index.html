@@ -47,6 +47,17 @@
         <div class="card stack">
           <label>Цена, GRAM <div class="columns"><input class="input" id="fMinPrice" type="number" step="0.01" placeholder="От"><input class="input" id="fMaxPrice" type="number" step="0.01" placeholder="До"></div></label>
         </div>
+        <div class="card stack">
+          <label>Какие лоты присылать<select class="input" id="fDeal">
+            <option value="0">Все (любая цена)</option>
+            <option value="3">Только окуп (от 3% ниже флора)</option>
+            <option value="10">Ниже флора от 10%</option>
+            <option value="20">Ниже флора от 20%</option>
+            <option value="-0.5">По флору и дешевле</option>
+            <option value="-20">Наценка не больше 20%</option>
+            <option value="-50">Наценка не больше 50%</option>
+          </select></label>
+        </div>
         <button class="button primary full" id="btnCreateFilter">Создать фильтр</button>
         <div class="stack" id="savedFilters"></div>
       </section>

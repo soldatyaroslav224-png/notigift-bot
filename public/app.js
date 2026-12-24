@@ -21,7 +21,7 @@ const state = {
   query: '',
   rates: { gram_to_usd: 0.72, gram_to_stars: 48.3 },
   card: { number: true, stars: true, usdt: true, collectionFloor: true },
-  catalog: { collections: [...DEFAULT_COLLECTIONS], models: [], backdrops: [], patterns: [] },
+  catalog: { collections: [...DEFAULT_COLLECTIONS], models: [], backdrops: ['Black', 'Onyx Black'], patterns: [] },
   catalogLoaded: false,
   catalogRequest: null,
   activePicker: null,
@@ -176,7 +176,7 @@ function mergeCatalog(data) {
   state.catalog = {
     collections: unique([...DEFAULT_COLLECTIONS, ...(Array.isArray(data.collections) ? data.collections : [])]),
     models: unique(Array.isArray(data.models) ? data.models : []),
-    backdrops: unique(Array.isArray(data.backdrops) ? data.backdrops : []),
+    backdrops: unique(['Black', 'Onyx Black', ...(Array.isArray(data.backdrops) ? data.backdrops : [])]),
     patterns: unique(Array.isArray(data.patterns) ? data.patterns : []),
   };
   state.catalogLoaded = true;
@@ -263,7 +263,7 @@ document.getElementById('btnCreateFilter').addEventListener('click', async () =>
     max_price: document.getElementById('fMaxPrice').value,
     numbers_expr: '',
     rare_numbers_only: false,
-    min_below_floor_pct: 0,
+    min_below_floor_pct: Number(document.getElementById('fDeal').value),
     monochrome_mode: 'any',
     markets: [],
   };
@@ -287,7 +287,7 @@ async function loadFilters() {
         return Array.isArray(values) && values.length ? values.join(', ') : 'Любая';
       } catch { return 'Любая'; }
     };
-    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
+    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM<br>Режим: ${filter.min_below_floor_pct > 0 ? `ниже флора от ${fmt(filter.min_below_floor_pct)}%` : filter.min_below_floor_pct < 0 ? `наценка до ${fmt(-filter.min_below_floor_pct)}%` : 'все лоты'}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
     box.querySelectorAll('[data-delete]').forEach((button) => button.addEventListener('click', async () => {
       try { await apiFetch(`/api/filters/${button.dataset.delete}`, { method: 'DELETE' }); await loadFilters(); }
       catch (error) { alert(error.message); }

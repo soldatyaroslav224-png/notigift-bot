@@ -75,6 +75,7 @@ async function handleIngest(request: Request, env: Env): Promise<Response> {
 }
 
 async function authenticate(request: Request, env: Env): Promise<TgUser | null> {
+  if (!env.BOT_TOKEN) throw new Error('BOT_TOKEN не задан в Worker: Settings → Variables and Secrets, тип Secret');
   const initData = request.headers.get('X-Telegram-Init-Data') || '';
   const user = await verifyInitData(initData, env.BOT_TOKEN.trim());
   return user && isUserAllowed(env, user.id) ? user : null;
@@ -250,7 +251,7 @@ export default {
         body.max_price !== '' && body.max_price != null ? Number(body.max_price) : null,
         String(body.numbers_expr || '').slice(0, 200),
         body.rare_numbers_only ? 1 : 0,
-        Math.max(0, Math.min(100, Number(body.min_below_floor_pct) || 0)),
+        Math.max(-1000, Math.min(100, Number(body.min_below_floor_pct) || 0)),
         mode,
         JSON.stringify(Array.isArray(body.markets) ? body.markets : []),
       ).run();

@@ -39,35 +39,32 @@ export function formatListingCardHtml(
   const label = MARKET_LABELS[listing.market] || listing.market;
   const usd = listing.price_gram * Number(env.GRAM_TO_USD || '0.72');
   const stars = Math.round(listing.price_gram * Number(env.GRAM_TO_STARS || '48.3'));
-  const diff = listing.floor_is_baseline ? null : calcDiffPct(listing.price_gram, listing.model_floor || 0);
-  const diffLine = diff === null
-    ? '➖ Первый лот / базовый флор'
-    : diff < 0
-      ? `📉 <b>${fmtNum(Math.abs(diff), 1)}% ниже флора модели</b>`
-      : diff > 0
-        ? `⚠️ ${fmtNum(diff, 1)}% выше флора модели`
-        : '➖ На уровне флора модели';
-  const marketFloors = [
-    floors?.floor_portals && `Portals от ${fmtNum(floors.floor_portals)}`,
-    floors?.floor_telegram && `Telegram от ${fmtNum(floors.floor_telegram)}`,
-    floors?.floor_mrkt && `MRKT от ${fmtNum(floors.floor_mrkt)}`,
-    floors?.floor_fragment && `Fragment от ${fmtNum(floors.floor_fragment)}`,
-  ].filter(Boolean);
-  const lines = [
-    `🆕 <b>Новый лот · ${esc(label)}</b>`,
-    `<blockquote>🎁 <b>${esc(listing.collection)} #${listing.gift_number}</b>\n${esc(listing.model)} ${listing.model_rarity ?? 0}% · ${esc(listing.backdrop)} ${listing.backdrop_rarity ?? 0}% · ${esc(listing.pattern)} ${listing.pattern_rarity ?? 0}%</blockquote>`,
-    `💰 <b>${fmtNum(listing.price_gram)} GRAM</b> · ${esc(label)}`,
-    `💵 ≈ ${fmtNum(usd)} USDT · ⭐️ ${stars.toLocaleString('ru-RU')}`,
-  ];
-  if (listing.model_floor && listing.model_floor > 0) {
-    const collectionFloor = listing.collection_floor ? ` · коллекция ${fmtNum(listing.collection_floor)}` : '';
-    lines.push(`📊 Флор модели <b>${fmtNum(listing.model_floor)}</b>${collectionFloor}`);
-  }
-  lines.push(diffLine);
-  if (marketFloors.length) lines.push(`💹 За 24ч: ${marketFloors.join(' · ')}`);
-  if (listing.is_monochrome) lines.push('⚫️ Monochrome');
-  if (reason) lines.push(`🎯 <i>Почему пришло: "${esc(reason)}"</i>`);
-  return lines.join('\n');
+  const floor = listing.floor_is_baseline ? 0 : listing.model_floor || 0;
+  const diff = calcDiffPct(listing.price_gram, floor);
+  const profit = floor * 0.98 - listing.price_gram; // минус ~2% комиссии при перепродаже
+  const headline = diff === null ? '⚪️ <b>ФЛОР НЕИЗВЕСТЕН</b>'
+    : profit > 0 ? `🟢🟢 <b>ОКУП +${fmtNum(profit)} GRAM</b> (на ${fmtNum(-diff, 1)}% ниже флора)`
+      : diff <= 0.5 ? '🟡 <b>ПО ФЛОРУ</b> (с комиссией без прибыли)'
+        : `🔴 <b>ПЕРЕПЛАТА +${fmtNum(diff, 1)}%</b>`;
+  const names: Array<[string, number | null | undefined]> = [['Portals', floors?.floor_portals], ['MRKT', floors?.floor_mrkt],
+    ['Telegram', floors?.floor_telegram], ['Fragment', floors?.floor_fragment]];
+  const markets = names.filter(([, v]) => v).map(([n, v]) => `   ${n}: ${fmtNum(v!)}`);
+  const trait = (title: string, value: string, rarity?: number) =>
+    `${title}: <b>${esc(value)}</b>${rarity ? ` (${rarity}%)` : ''}`;
+  return [
+    headline,
+    '',
+    `🎁 <b>${esc(listing.collection)} #${listing.gift_number}</b> · ${esc(label)}`,
+    `💰 Цена: <b>${fmtNum(listing.price_gram)} GRAM</b> (≈$${fmtNum(usd)} · ⭐️${stars.toLocaleString('ru-RU')})`,
+    floor ? `📊 Флор модели: <b>${fmtNum(floor)} GRAM</b>` : '',
+    ...markets,
+    '',
+    trait('Модель', listing.model, listing.model_rarity),
+    trait('Фон', listing.backdrop, listing.backdrop_rarity),
+    trait('Узор', listing.pattern, listing.pattern_rarity),
+    /black/i.test(listing.backdrop) ? '⚫️ Чёрный фон' : '',
+    reason ? `\n🎯 <i>Фильтр: ${esc(reason)}</i>` : '',
+  ].filter((line, index, all) => line !== '' || all[index - 1] !== '').join('\n');
 }
 
 export async function sendListingAlert(

@@ -3,6 +3,7 @@
 import { getAllowedUserIds, type Env } from './auth';
 import { sendListingAlert, type FloorSummary } from './bot';
 import { matchesFilter, type FilterRow, type ListingInput } from './filters';
+import { marketFloors } from './floors';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 
 const MAX_ALERTS = 15;
@@ -45,14 +46,21 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     }
   }
 
+  // сначала новые лоты, чтобы им точно достался настоящий флор
+  const real = await marketFloors(env, [...items].sort((a, b) => Number(seen.has(a.id!)) - Number(seen.has(b.id!))));
+
   const floorsById = new Map<string, FloorSummary>();
   for (const i of items) {
     const peers = (groups.get(`${i.collection}|${i.model}`) || []).filter((p) => p.id !== i.id);
     const floors: Record<string, number> = {};
-    for (const p of peers) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
+    const offers = (real.get(`${i.collection}|${i.model}`) || []).filter((o) => o.id !== i.id);
+    // без цен маркетов берём лоты из базы, но только если их хотя бы три
+    const source = offers.length ? offers.map((o) => ({ market: o.market, price_gram: o.price }))
+      : i.model !== 'Fragment Lot' && peers.length >= 3 ? peers : [];
+    for (const p of source) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
     floorsById.set(i.id!, floors);
     const values = Object.values(floors);
-    i.model_floor = i.model_floor || (values.length ? Math.min(...values) : 0);
+    i.model_floor = (values.length ? Math.min(...values) : 0);
     i.floor_is_baseline = !i.model_floor;
     i.collection_floor = i.collection_floor
       || Math.min(...groups.get(i.collection)!.map((p) => p.price_gram));

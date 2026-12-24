@@ -99,7 +99,7 @@ export function matchesFilter(
     value: value.toLowerCase(),
   }));
   const isAnyFilter = selections.every(({ accepted }) => accepted.length === 0)
-    && (filter.min_below_floor_pct || 0) <= 0
+    && !filter.min_below_floor_pct
     && filter.monochrome_mode === 'any';
   if (!isAnyFilter && selections.some(({ accepted, value }) =>
     accepted.length > 0 && !accepted.includes(value))) return { ok: false, reason: '' };
@@ -114,7 +114,8 @@ export function matchesFilter(
   const monochrome = Boolean(listing.is_monochrome);
   if (filter.monochrome_mode === 'only' && !monochrome) return { ok: false, reason: '' };
   if (filter.monochrome_mode === 'without' && monochrome) return { ok: false, reason: '' };
-  if (filter.min_below_floor_pct > 0) {
+  // > 0: ниже флора минимум на N%; < 0: не дороже флора больше чем на N%
+  if (filter.min_below_floor_pct) {
     const diff = calcDiffPct(listing.price_gram, listing.model_floor || 0);
     if (diff === null || diff > -filter.min_below_floor_pct) return { ok: false, reason: '' };
   }
