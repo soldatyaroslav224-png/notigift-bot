@@ -15,7 +15,7 @@ export const POPULAR_COLLECTIONS = [
   { slug: 'jellybunny', name: 'Jelly Bunny' },
   { slug: 'witchhat', name: 'Witch Hat' },
   { slug: 'snoopdogg', name: 'Snoop Dogg' },
-  { slug: 'bdaycandle', name: 'Birthday Candle' },
+  { slug: 'bdaycandle', name: 'B-Day Candle' },
   { slug: 'santahat', name: 'Santa Hat' },
   { slug: 'lolpop', name: 'Lol Pop' },
   { slug: 'chillflame', name: 'Chill Flame' },

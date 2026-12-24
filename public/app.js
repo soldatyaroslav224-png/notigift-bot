@@ -1,4 +1,12 @@
 const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev';
+const DEFAULT_COLLECTIONS = [
+  'Plush Pepe', "Durov's Cap", 'Precious Peach', 'Scared Cat', 'Astral Shard',
+  'Loot Bag', 'Perfume Bottle', 'Swiss Watch', 'Genie Lamp', 'Vintage Cigar',
+  'Toy Bear', 'Signet Ring', "Khabib's Papakha", 'Jelly Bunny', 'Witch Hat',
+  'Snoop Dogg', 'B-Day Candle', 'Santa Hat', 'Lol Pop', 'Chill Flame',
+  'Star Notepad', 'Pretty Posy', 'Victory Medal', 'Snow Globe', 'Winter Wreath',
+  'Mousse Cake', 'Spring Basket', 'Swag Bag', 'Party Sparkler', 'Jolly Chimp',
+];
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
@@ -13,7 +21,9 @@ const state = {
   query: '',
   rates: { gram_to_usd: 0.72, gram_to_stars: 48.3 },
   card: { number: true, stars: true, usdt: true, collectionFloor: true },
-  catalog: null,
+  catalog: { collections: [...DEFAULT_COLLECTIONS], models: [], backdrops: [], patterns: [] },
+  catalogLoaded: false,
+  catalogRequest: null,
   activePicker: null,
   filterSelections: { collections: [], models: [], backdrops: [], patterns: [] },
 };
@@ -23,22 +33,29 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
 }[char]));
 const fmt = (value, digits = 2) => Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: digits });
 
-async function apiFetch(path, options = {}) {
+async function apiFetch(path, opts = {}) {
+  const url = `${API_BASE}${path}`;
   const headers = {
-    'Content-Type': 'application/json',
+    ...opts.headers,
     'X-Telegram-Init-Data': tg?.initData || '',
-    ...options.headers,
   };
-  const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (opts.body !== undefined && !headers['Content-Type']) headers['Content-Type'] = 'application/json';
+  let response;
+  try {
+    response = await fetch(url, { ...opts, headers });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    throw new Error(`${message} (${url}; status unavailable)`);
+  }
   const text = await response.text();
   let data;
   try {
     data = text ? JSON.parse(text) : {};
   } catch {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    throw new Error('Сервер вернул некорректный JSON');
+    if (!response.ok) throw new Error(`HTTP ${response.status} (${url}; HTTP ${response.status})`);
+    throw new Error(`Сервер вернул некорректный JSON (${url}; HTTP ${response.status})`);
   }
-  if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
+  if (!response.ok) throw new Error(`${data?.error || `HTTP ${response.status}`} (${url}; HTTP ${response.status})`);
   return data;
 }
 
@@ -143,9 +160,28 @@ const pickerFields = {
   backdrops: { title: 'Фоны', preview: 'fBackdropsPreview' },
   patterns: { title: 'Узоры', preview: 'fPatternsPreview' },
 };
-async function loadCatalog() {
-  if (!state.catalog) state.catalog = await apiFetch('/api/catalog');
-  return state.catalog;
+function mergeCatalog(data) {
+  const unique = (values) => [...new Map(
+    values.filter((value) => typeof value === 'string' && value.trim())
+      .map((value) => [value.trim().toLocaleLowerCase('en'), value.trim()]),
+  ).values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+  state.catalog = {
+    collections: unique([...DEFAULT_COLLECTIONS, ...(Array.isArray(data.collections) ? data.collections : [])]),
+    models: unique(Array.isArray(data.models) ? data.models : []),
+    backdrops: unique(Array.isArray(data.backdrops) ? data.backdrops : []),
+    patterns: unique(Array.isArray(data.patterns) ? data.patterns : []),
+  };
+  state.catalogLoaded = true;
+}
+function loadCatalog() {
+  if (state.catalogLoaded) return Promise.resolve(state.catalog);
+  if (!state.catalogRequest) {
+    state.catalogRequest = apiFetch('/api/catalog')
+      .then((data) => { mergeCatalog(data); })
+      .catch((error) => { console.warn('Catalog unavailable; using built-in collections:', error); })
+      .finally(() => { state.catalogRequest = null; });
+  }
+  return state.catalogRequest.then(() => state.catalog);
 }
 function updateFilterPreview(field) {
   const selected = state.filterSelections[field];
@@ -189,13 +225,9 @@ async function openFilterPicker(field) {
   document.getElementById('filterPickerSearch').value = '';
   document.getElementById('modalFilterPicker').classList.remove('hidden');
   const options = document.getElementById('filterPickerOptions');
-  options.textContent = 'Загрузка…';
-  try {
-    await loadCatalog();
-    renderPickerOptions();
-  } catch (error) {
-    options.textContent = `Не удалось загрузить список: ${error.message}`;
-  }
+  renderPickerOptions();
+  options.scrollTop = 0;
+  loadCatalog().then(renderPickerOptions);
 }
 document.querySelectorAll('[data-picker-field]').forEach((button) => {
   button.addEventListener('click', () => openFilterPicker(button.dataset.pickerField));

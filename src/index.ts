@@ -7,8 +7,9 @@ import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, X-Telegram-Init-Data, X-Ingest-Secret',
+  'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, X-Telegram-Init-Data, X-Ingest-Secret, Authorization',
+  'Access-Control-Max-Age': '86400',
 };
 
 function json(data: unknown, status = 200): Response {
@@ -202,7 +203,8 @@ async function authenticate(request: Request, env: Env): Promise<TgUser | null> 
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
-    if (request.method === 'OPTIONS') return new Response(null, { headers: CORS });
+    if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
+    try {
     const url = new URL(request.url);
     const path = url.pathname;
     if (path === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
@@ -247,7 +249,7 @@ export default {
       const botEnv = { ...env, BOT_TOKEN: env.BOT_TOKEN.trim() };
       ctx.waitUntil(handleBotUpdate(botEnv, update)
         .catch((err) => console.error('handleBotUpdate error:', err?.stack || err)));
-      return new Response('OK');
+      return new Response('OK', { headers: CORS });
     }
     if (path === '/api/fragment-debug' && request.method === 'GET') {
       const fragmentUrl = 'https://fragment.com/gifts/plushpepe?filter=sale&sort=listed';
@@ -430,6 +432,10 @@ export default {
       });
     }
     return json({ error: 'Not found' }, 404);
+    } catch (error) {
+      console.error('Worker request failed:', error);
+      return json({ error: error instanceof Error ? error.message : 'Internal Server Error' }, 500);
+    }
   },
 
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
