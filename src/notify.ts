@@ -1,0 +1,38 @@
+// Карточка с картинкой подарка. Если Telegram не смог загрузить фото, шлём текст.
+export interface CardButtons { buyUrl: string; openUrl: string }
+
+const API = (token: string, method: string) => `https://api.telegram.org/bot${token}/${method}`;
+
+export async function sendCard(
+  token: string,
+  chatId: number,
+  caption: string,
+  photoUrl: string | null,
+  buttons: CardButtons,
+): Promise<boolean> {
+  const keyboard = { inline_keyboard: [[
+    { text: '🛒 Купить', url: buttons.buyUrl },
+    { text: '🔗 Открыть', url: buttons.openUrl },
+  ]] };
+  const safeCaption = caption.length > 1000 ? `${caption.slice(0, 997)}…` : caption;
+  if (photoUrl) {
+    const res = await fetch(API(token, 'sendPhoto'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ chat_id: chatId, photo: photoUrl, caption: safeCaption, parse_mode: 'HTML', reply_markup: keyboard }),
+    });
+    if (res.ok) return true;
+  }
+  const res = await fetch(API(token, 'sendMessage'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ chat_id: chatId, text: caption, parse_mode: 'HTML', reply_markup: keyboard, disable_web_page_preview: true }),
+  });
+  return res.ok;
+}
+
+// Картинка подарка по шаблону, который используют открытые проекты про Telegram Gifts.
+export function giftImageUrl(collection: string, number: number): string {
+  const slug = collection.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
+  return `https://nft.fragment.com/gift/${slug}-${number}.medium.jpg`;
+}

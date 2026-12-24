@@ -1,18 +1,10 @@
 const API_BASE = '';
-const DEFAULT_COLLECTIONS = [
-  'Plush Pepe', "Durov's Cap", 'Precious Peach', 'Scared Cat', 'Astral Shard',
-  'Loot Bag', 'Perfume Bottle', 'Swiss Watch', 'Genie Lamp', 'Vintage Cigar',
-  'Toy Bear', 'Signet Ring', "Khabib's Papakha", 'Jelly Bunny', 'Witch Hat',
-  'Snoop Dogg', 'B-Day Candle', 'Santa Hat', 'Lol Pop', 'Chill Flame',
-  'Star Notepad', 'Pretty Posy', 'Victory Medal', 'Snow Globe', 'Winter Wreath',
-  'Mousse Cake', 'Spring Basket', 'Swag Bag', 'Party Sparkler', 'Jolly Chimp',
-];
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
   tg.expand();
-  tg.setHeaderColor('#0c0918');
-  tg.setBackgroundColor('#0c0918');
+  tg.setHeaderColor('#0b0b0d');
+  tg.setBackgroundColor('#0b0b0d');
 }
 
 const state = {
@@ -22,11 +14,13 @@ const state = {
   chances: {},
   rates: { gram_to_usd: 0.72, gram_to_stars: 48.3 },
   card: { number: true, stars: true, usdt: true, collectionFloor: true },
-  catalog: { collections: [...DEFAULT_COLLECTIONS], models: [], backdrops: ['Black', 'Onyx Black'], patterns: [] },
+  catalog: { collections: [], models: [], backdrops: [], patterns: [] },
+  collectionFloors: {},
   catalogLoaded: false,
   catalogRequest: null,
   activePicker: null,
   filterSelections: { collections: [], models: [], backdrops: [], patterns: [] },
+  filterMarkets: ['telegram', 'mrkt', 'portals', 'fragment'],
 };
 const labels = { telegram: 'Telegram', mrkt: 'MRKT', portals: 'Portals', fragment: 'Fragment' };
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -119,6 +113,14 @@ function renderFeed(items) {
     const image = typeof item.image_url === 'string' && item.image_url.startsWith('https://')
       ? `<img src="${escapeHtml(item.image_url)}" alt="">`
       : '🎁';
+    const verdict = item.verdict;
+    const verdictTitle = verdict?.kind === 'okup'
+      ? `ОКУП +${fmt(verdict.profitPct, 0)}%`
+      : verdict?.kind === 'fair' ? 'Не окуп' : 'Не проверен';
+    const verdictClass = verdict?.kind === 'okup' ? 'good' : 'neutral';
+    const listedAt = Number(item.listed_at) || 0;
+    const ageMinutes = Math.max(0, Math.floor((Date.now() / 1000 - listedAt) / 60));
+    const age = ageMinutes < 1 ? 'только что' : `${ageMinutes} мин назад`;
     const floor = base > 0
       ? `<div class="floor-bar ${barClass}"><span>Флор ${scope} ${fmt(base)}${state.card.collectionFloor && item.model_floor && item.collection_floor ? ` · коллекция ${fmt(item.collection_floor)}` : ''}</span><b>${escapeHtml(pct)}</b></div>`
       : '';
@@ -126,9 +128,10 @@ function renderFeed(items) {
     return `<article class="gift-card">
       <div class="gift-top"><div class="gift-thumb">${image}</div><div class="gift-meta">
         <div class="gift-title-row"><span class="gift-name">${escapeHtml(item.collection)} ${state.card.number ? `<span class="gift-num">#${escapeHtml(item.gift_number)}</span>` : ''}</span><span class="market-tag">${escapeHtml(labels[item.market] || item.market)}</span></div>
+        <div class="listing-age">${age}</div>
         <div class="gift-traits">${escapeHtml(item.model)} · ${escapeHtml(item.backdrop)} · ${escapeHtml(item.pattern)}</div>
         <div class="gift-price-row"><div><div class="price-main">${localStorage.getItem('unit') === 'stars' ? `${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} <span class="price-unit">⭐️</span>` : `${fmt(item.price_gram)} <span class="price-unit">GRAM</span>`}</div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
-      </div></div>${floor}</article>`;
+      </div></div>${floor}<div class="verdict-strip ${verdictClass}"><b>${verdictTitle}</b><span>${escapeHtml(verdict?.text || 'Окуп не проверен: нет данных по продажам')}</span></div></article>`;
   }).join('');
 }
 document.getElementById('feedList').addEventListener('click', (event) => {
@@ -177,11 +180,12 @@ function mergeCatalog(data) {
       .map((value) => [value.trim().toLocaleLowerCase('en'), value.trim()]),
   ).values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
   state.catalog = {
-    collections: unique([...DEFAULT_COLLECTIONS, ...(Array.isArray(data.collections) ? data.collections : [])]),
+    collections: unique(Array.isArray(data.collections) ? data.collections : []),
     models: unique(Array.isArray(data.models) ? data.models : []),
-    backdrops: unique(['Black', 'Onyx Black', ...(Array.isArray(data.backdrops) ? data.backdrops : [])]),
+    backdrops: unique(Array.isArray(data.backdrops) ? data.backdrops : []),
     patterns: unique(Array.isArray(data.patterns) ? data.patterns : []),
   };
+  state.collectionFloors = data.collection_floors || {};
   state.catalogLoaded = true;
 }
 function loadCatalog() {
@@ -217,7 +221,10 @@ function renderPickerOptions() {
     const selected = state.filterSelections[field].includes(value);
     button.type = 'button';
     button.className = `picker-option${selected ? ' selected' : ''}`;
-    button.textContent = `${selected ? '☑' : '□'}  ${value}${state.chances[value] ? ` · ${state.chances[value]}%` : ''}`;
+    const collectionFloor = field === 'collections' && state.collectionFloors[value]
+      ? ` · флор ${fmt(state.collectionFloors[value])} GRAM`
+      : '';
+    button.textContent = `${selected ? '☑' : '□'}  ${value}${state.chances[value] ? ` · ${state.chances[value]}%` : ''}${collectionFloor}`;
     button.addEventListener('click', () => {
       const current = state.filterSelections[field];
       state.filterSelections[field] = selected
@@ -274,11 +281,11 @@ document.getElementById('btnCreateFilter').addEventListener('click', async () =>
     patterns: state.filterSelections.patterns,
     min_price: document.getElementById('fMinPrice').value,
     max_price: document.getElementById('fMaxPrice').value,
-    numbers_expr: '',
-    rare_numbers_only: false,
-    min_below_floor_pct: Number(document.getElementById('fDeal').value),
-    monochrome_mode: 'any',
-    markets: [],
+    numbers_expr: document.getElementById('fNumbers').value.trim(),
+    rare_numbers_only: document.getElementById('fRareNumbers').checked,
+    min_below_floor_pct: document.getElementById('fOkupOnly').checked ? -999 : Number(document.getElementById('fDeal').value),
+    monochrome_mode: document.getElementById('fMonochrome').value,
+    markets: state.filterMarkets,
   };
   try {
     await apiFetch('/api/filters', { method: 'POST', body: JSON.stringify(payload) });
@@ -287,6 +294,13 @@ document.getElementById('btnCreateFilter').addEventListener('click', async () =>
     for (const field of Object.keys(pickerFields)) updateFilterPreview(field);
     document.getElementById('fMinPrice').value = '';
     document.getElementById('fMaxPrice').value = '';
+    document.getElementById('fNumbers').value = '';
+    document.getElementById('fRareNumbers').checked = false;
+    document.getElementById('fOkupOnly').checked = false;
+    document.getElementById('fDeal').value = '0';
+    document.getElementById('fMonochrome').value = 'any';
+    state.filterMarkets = ['telegram', 'mrkt', 'portals', 'fragment'];
+    document.querySelectorAll('[data-filter-market]').forEach((button) => button.classList.add('active'));
     await loadFilters();
   } catch (error) { alert(`Не удалось создать фильтр: ${error.message}`); }
 });
@@ -300,7 +314,7 @@ async function loadFilters() {
         return Array.isArray(values) && values.length ? values.join(', ') : 'Любая';
       } catch { return 'Любая'; }
     };
-    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM<br>Режим: ${filter.min_below_floor_pct > 0 ? `ниже флора от ${fmt(filter.min_below_floor_pct)}%` : filter.min_below_floor_pct < 0 ? `наценка до ${fmt(-filter.min_below_floor_pct)}%` : 'все лоты'}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
+    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM<br>Режим: ${filter.min_below_floor_pct === -999 ? 'только окуп по продажам за 7 дней' : filter.min_below_floor_pct > 0 ? `ниже флора от ${fmt(filter.min_below_floor_pct)}%` : filter.min_below_floor_pct < 0 ? `наценка до ${fmt(-filter.min_below_floor_pct)}%` : 'все лоты'}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
     box.querySelectorAll('[data-delete]').forEach((button) => button.addEventListener('click', async () => {
       try { await apiFetch(`/api/filters/${button.dataset.delete}`, { method: 'DELETE' }); await loadFilters(); }
       catch (error) { alert(error.message); }
@@ -333,11 +347,21 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
     if (data.error) { output.textContent = data.error; return; }
     const g = data.item;
     const row = (title, value, chance) => `<div class="row"><span>${title}</span><b>${escapeHtml(value)}${chance ? ` · ${chance}%` : ''}</b></div>`;
+    const estimate = Number(data.estimate || 0);
+    const conversion = estimate > 0
+      ? `<div class="row"><span>≈ $${fmt(estimate * state.rates.gram_to_usd)}</span><b>${Math.round(estimate * state.rates.gram_to_stars).toLocaleString('ru-RU')} ⭐️</b></div>`
+      : '';
+    const marketRows = (data.market_prices || []).map((price) => `
+      <tr><td>${escapeHtml(labels[price.market] || price.market)}</td><td>${price.model ? `${fmt(price.model)} GRAM` : '—'}</td><td>${price.collection ? `${fmt(price.collection)} GRAM` : '—'}</td></tr>`).join('');
+    const verdict = data.verdict
+      ? `<div class="verdict-strip ${data.verdict.kind === 'okup' ? 'good' : 'neutral'}"><b>${escapeHtml(data.verdict.kind === 'okup' ? `ОКУП +${fmt(data.verdict.profitPct, 0)}%` : 'Не окуп / не проверен')}</b><span>${escapeHtml(data.verdict.text)}</span></div>`
+      : '<div class="verdict-strip neutral"><b>Окуп не проверен</b><span>Цена покупки подарка не указана.</span></div>';
     output.innerHTML = `<div class="card valuation">${g.image_url ? `<img src="${escapeHtml(g.image_url)}" alt="">` : ''}
       <b>${escapeHtml(g.collection)} #${escapeHtml(g.gift_number)}</b>
-      <strong>${data.estimate ? `≈ ${fmt(data.estimate)} GRAM` : 'Пока нет лотов этой модели'}</strong>
+      <strong>${estimate ? `${fmt(estimate)} GRAM` : 'Пока нет лотов этой модели'}</strong>${conversion}
       ${row('Модель', g.model, g.model_rarity)}${row('Фон', g.backdrop, g.backdrop_rarity)}${row('Узор', g.pattern, g.pattern_rarity)}
-      ${Object.entries(data.floors).map(([m, v]) => row(labels[m] || m, `${fmt(v)} GRAM`)).join('')}</div>`;
+      <b>Цены по маркетам</b><table class="market-prices"><thead><tr><th>Маркет</th><th>Модель</th><th>Коллекция</th></tr></thead><tbody>${marketRows || '<tr><td colspan="3">Нет данных</td></tr>'}</tbody></table>
+      ${verdict}</div>`;
   } catch (error) { output.textContent = error.message; }
 });
 async function loadProfile() {
@@ -348,6 +372,7 @@ async function loadProfile() {
     document.getElementById('profileAvatar').textContent = name[0].toUpperCase();
     document.getElementById('statFound').textContent = data.stats?.found ?? 0;
     document.getElementById('statFilters').textContent = data.stats?.filters ?? 0;
+    document.getElementById('statMarkets').textContent = data.stats?.markets ?? 4;
     const finds = data.recent_finds || [];
     document.getElementById('recentFinds').innerHTML = finds.length
       ? finds.map((item) => `<a class="card find" href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener">${/^https:/.test(item.image_url) ? `<img src="${escapeHtml(item.image_url)}" alt="">` : '🎁'}<b>${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)}</b><span>${fmt(item.price_gram)} GRAM · ${escapeHtml(labels[item.market] || item.market)}</span></a>`).join('')
@@ -367,6 +392,28 @@ document.getElementById('btnApplyCardView').addEventListener('click', () => {
   document.getElementById('modalCardView').classList.add('hidden');
   loadFeed();
 });
+
+document.querySelectorAll('[data-filter-market]').forEach((button) => button.addEventListener('click', () => {
+  const market = button.dataset.filterMarket;
+  state.filterMarkets = button.classList.contains('active')
+    ? state.filterMarkets.filter((value) => value !== market)
+    : [...state.filterMarkets, market];
+  button.classList.toggle('active');
+}));
+document.getElementById('templateRare').addEventListener('click', () => {
+  document.getElementById('fRareNumbers').checked = true;
+  document.getElementById('fName').value = 'Редкие номера';
+});
+document.getElementById('templateBlack').addEventListener('click', () => {
+  state.filterSelections.backdrops = ['Black', 'Onyx Black'];
+  updateFilterPreview('backdrops');
+  document.getElementById('fName').value = 'Чёрный фон';
+});
+document.getElementById('fOkupOnly').addEventListener('change', (event) => {
+  document.getElementById('fDeal').disabled = event.target.checked;
+});
+
+document.getElementById('optUnit').value = localStorage.getItem('unit') || 'gram';
 
 loadFeed();
 setInterval(() => {

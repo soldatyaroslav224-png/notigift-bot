@@ -7,6 +7,8 @@ import { fetchGift, giftList } from './gift';
 import { marketFloors } from './floors';
 import { POPULAR_COLLECTIONS } from './catalog';
 import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers';
+import { salesLast7d, salesLast7dForModels } from './card';
+import { evaluate } from './profit';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -177,6 +179,9 @@ export default {
         env.DB.prepare("SELECT DISTINCT backdrop AS value FROM listings WHERE TRIM(backdrop) != '' ORDER BY backdrop COLLATE NOCASE").all<{ value: string }>(),
         env.DB.prepare("SELECT DISTINCT pattern AS value FROM listings WHERE TRIM(pattern) != '' ORDER BY pattern COLLATE NOCASE").all<{ value: string }>(),
       ]);
+      const collectionFloors = await env.DB.prepare(
+        'SELECT collection, MIN(collection_floor) AS floor FROM listings WHERE collection_floor > 0 GROUP BY collection',
+      ).all<{ collection: string; floor: number }>();
       const sortUnique = (values: string[]) => [...new Map(
         values.map((value): [string, string] => [value.toLocaleLowerCase('en'), value]),
       ).values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
@@ -189,6 +194,7 @@ export default {
         models: sortUnique((models.results || []).map(({ value }) => value)),
         backdrops: sortUnique((backdrops.results || []).map(({ value }) => value)),
         patterns: sortUnique((patterns.results || []).map(({ value }) => value)),
+        collection_floors: Object.fromEntries((collectionFloors.results || []).map(({ collection, floor }) => [collection, floor])),
       });
     }
 
@@ -223,10 +229,25 @@ export default {
         const like = `%${query}%`;
         bindings.push(like, like, like, like);
       }
-      const listings = await env.DB.prepare(`${sql} ORDER BY ${orderBy} LIMIT 100`).bind(...bindings).all();
+      const listings = await env.DB.prepare(`${sql} ORDER BY ${orderBy} LIMIT 100`).bind(...bindings).all<any>();
+      const items = listings.results || [];
+      const salesByModel = await salesLast7dForModels(env, items.map((item) => ({
+        collection: String(item.collection),
+        model: String(item.model),
+      })));
+      const feedItems = items.map((item) => ({
+        ...item,
+        verdict: evaluate(
+          Number(item.price_gram),
+          String(item.market),
+          salesByModel.get(`${item.collection}\u0000${item.model}`) || [],
+          Number(item.model_floor) || null,
+          env as any,
+        ),
+      }));
       const markets = await env.DB.prepare('SELECT * FROM market_status').all();
       return json({
-        items: listings.results || [],
+        items: feedItems,
         markets: markets.results || [],
         rates: {
           gram_to_usd: Number(env.GRAM_TO_USD || '0.72'),
@@ -306,8 +327,17 @@ export default {
       ).bind(item.collection, item.model).all<{ market: string; price: number }>()).results;
       const floors: Record<string, number> = {};
       for (const o of [...seen, ...offers]) floors[o.market] = Math.min(floors[o.market] ?? Infinity, o.price);
+      const marketPrices = (await env.DB.prepare(
+        `SELECT market, MIN(model_floor) AS model, MIN(collection_floor) AS collection
+         FROM listings WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 604800
+         GROUP BY market`,
+      ).bind(item.collection, item.model).all<{ market: string; model: number; collection: number }>()).results;
       const values = Object.values(floors);
-      return json({ item, floors, estimate: values.length ? Math.min(...values) : 0 });
+      const estimate = values.length ? Math.min(...values) : 0;
+      const verdict = item.price_gram != null
+        ? evaluate(item.price_gram, item.market || 'telegram', await salesLast7d(env, item.collection, item.model), estimate || null, env as any)
+        : undefined;
+      return json({ item, floors, estimate, market_prices: marketPrices, ...(verdict ? { verdict } : {}) });
     }
     if (path === '/api/profile' && request.method === 'GET') {
       const filters = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM filters WHERE user_id = ? OR user_id = 0')

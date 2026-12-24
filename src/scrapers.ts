@@ -2,6 +2,7 @@ import type { Env } from './auth';
 import type { ListingInput, Market } from './filters';
 import { POPULAR_COLLECTIONS, collectionNameForSlug } from './catalog';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
+import { fetchFragmentCollection } from './fragment';
 
 export interface ScrapeResult {
   market: Market;
@@ -146,29 +147,35 @@ export async function fetchFragmentListings(env: Env): Promise<ScrapeResult> {
     const start = Math.floor(Date.now() / 60_000) * 3;
     slugs = Array.from({ length: 3 }, (_, i) => popular[(start + i) % popular.length]);
   }
-  const urls = slugs.map((slug) => `https://fragment.com/gifts/${encodeURIComponent(slug)}?filter=sale&sort=listed`);
   const items: ListingInput[] = [];
   const errors: string[] = [];
 
-  for (const url of urls) {
-    try {
-      const { response, html } = await fetchFragmentPage(url);
-      if (!response.ok) {
-        errors.push(`${url}: HTTP ${response.status}`);
+  let serverErrorRecorded = false;
+  for (const slug of slugs) {
+    const result = await fetchFragmentCollection(slug);
+    if (!result.ok) {
+      if (result.status >= 500) {
+        if (!serverErrorRecorded) errors.push(result.error || `Fragment отвечает HTTP ${result.status}`);
+        serverErrorRecorded = true;
+      } else {
+        errors.push(`${slug}: ${result.error || 'Fragment fetch failed'}`);
       }
-      const parsed = parseFragmentPage(html, new URL(url).pathname.split('/').pop() || '');
+      continue;
+    }
+    try {
+      const parsed = parseFragmentPage(result.html, slug);
       items.push(...parsed.items.slice(0, Math.max(0, 40 - items.length)));
-      if (parsed.firstError) errors.push(`${url}: ${parsed.firstError}`);
+      if (parsed.firstError) errors.push(`${slug}: ${parsed.firstError}`);
       if (items.length >= 40) break;
     } catch (error) {
-      errors.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
+      errors.push(`${slug}: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
   return {
     market: 'fragment',
     ok: errors.length === 0 || items.length > 0,
     items,
-    error: errors.join('; '),
+    error: errors[0] || '',
   };
 }
 

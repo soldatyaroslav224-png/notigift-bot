@@ -1,4 +1,6 @@
 export type Market = 'telegram' | 'mrkt' | 'portals' | 'fragment';
+// Persist окуп-only filters in the existing numeric field without changing the D1 schema.
+export const OKUP_ONLY_FILTER_SENTINEL = -999;
 
 export interface ListingInput {
   id?: string;
@@ -99,7 +101,7 @@ export function matchesFilter(
     value: value.toLowerCase(),
   }));
   const isAnyFilter = selections.every(({ accepted }) => accepted.length === 0)
-    && !filter.min_below_floor_pct
+    && (!filter.min_below_floor_pct || filter.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL)
     && filter.monochrome_mode === 'any';
   if (!isAnyFilter && selections.some(({ accepted, value }) =>
     accepted.length > 0 && !accepted.includes(value))) return { ok: false, reason: '' };
@@ -115,7 +117,7 @@ export function matchesFilter(
   if (filter.monochrome_mode === 'only' && !monochrome) return { ok: false, reason: '' };
   if (filter.monochrome_mode === 'without' && monochrome) return { ok: false, reason: '' };
   // > 0: ниже флора минимум на N%; < 0: не дороже флора больше чем на N%
-  if (filter.min_below_floor_pct) {
+  if (filter.min_below_floor_pct && filter.min_below_floor_pct !== OKUP_ONLY_FILTER_SENTINEL) {
     const diff = calcDiffPct(listing.price_gram, listing.model_floor || 0);
     if (diff === null || diff > -filter.min_below_floor_pct) return { ok: false, reason: '' };
   }

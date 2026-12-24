@@ -1,11 +1,12 @@
 // Весь приём лотов делает несколько запросов к D1 на пачку, а не на каждый лот
 // (бесплатный тариф: 50 запросов на один запуск Worker).
 import { getAllowedUserIds, type Env } from './auth';
-import { sendListingAlert, type FloorSummary } from './bot';
-import { matchesFilter, type FilterRow, type ListingInput } from './filters';
+import { salesLast7d, sendListingCard } from './card';
+import { matchesFilter, OKUP_ONLY_FILTER_SENTINEL, type FilterRow, type ListingInput } from './filters';
 import { fetchGift } from './gift';
 import { marketFloors } from './floors';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
+import { evaluate } from './profit';
 
 const MAX_ALERTS = 15;
 const COLS = ['id', 'market', 'collection', 'gift_number', 'model', 'model_rarity', 'backdrop', 'backdrop_rarity',
@@ -63,7 +64,6 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   // сначала новые лоты, чтобы им точно достался настоящий флор
   const real = await marketFloors(env, [...items].sort((a, b) => Number(seen.has(a.id!)) - Number(seen.has(b.id!))));
 
-  const floorsById = new Map<string, FloorSummary>();
   for (const i of items) {
     const peers = (groups.get(`${i.collection}|${i.model}`) || []).filter((p) => p.id !== i.id);
     const floors: Record<string, number> = {};
@@ -72,7 +72,6 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const source = offers.length ? offers.map((o) => ({ market: o.market, price_gram: o.price }))
       : i.model !== 'Fragment Lot' && peers.length >= 3 ? peers : [];
     for (const p of source) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
-    floorsById.set(i.id!, floors);
     const values = Object.values(floors);
     i.model_floor = (values.length ? Math.min(...values) : 0);
     i.floor_is_baseline = !i.model_floor;
@@ -100,16 +99,29 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   const log: unknown[] = [];
   let alerted = 0;
   let failures = 0;
+  const salesCache = new Map<string, number[]>();
   for (const i of items) {
     // только свежие: новый лот или впервые увиденный меньше 10 минут назад
     if (seen.has(i.id!) && now - seen.get(i.id!)! > 600) continue;
     for (const user of users) {
       if (alerted + failures >= MAX_ALERTS) break;
       if (sent.has(`${i.id}:${user}`)) continue;
-      const filter = filters.find((f) => (f.user_id === 0 || f.user_id === user) && matchesFilter(i, f).ok);
+      let filter: FilterRow | undefined;
+      for (const candidate of filters) {
+        if ((candidate.user_id !== 0 && candidate.user_id !== user) || !matchesFilter(i, candidate).ok) continue;
+        if (candidate.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL) {
+          const key = `${i.collection}\u0000${i.model}`;
+          if (!salesCache.has(key)) salesCache.set(key, await salesLast7d(env, i.collection, i.model));
+          const verdict = evaluate(i.price_gram, i.market, salesCache.get(key)!, i.model_floor || null, env as any);
+          if (verdict.kind !== 'okup') continue;
+        }
+        filter = candidate;
+        break;
+      }
       if (!filter) continue;
       try {
-        await sendListingAlert(env, user, i, filter.name, floorsById.get(i.id!));
+        const ok = await sendListingCard(env, user, i, filter.name);
+        if (!ok) throw new Error('send failed');
         log.push({ l: i.id, u: user, f: filter.id, r: filter.name });
         alerted++;
       } catch (error) {

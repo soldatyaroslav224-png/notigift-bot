@@ -3,10 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
-  <meta name="theme-color" content="#0c0918">
+  <meta name="theme-color" content="#0b0b0d">
   <title>NotiGift · Tracker</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=6">
+  <link rel="stylesheet" href="./styles.css?v=7">
 </head>
 <body>
   <div class="app">
@@ -16,12 +16,12 @@
     </header>
     <main class="content">
       <section class="tab-panel active" id="tab-feed">
+        <input class="input" id="feedSearch" placeholder="Номер, коллекция или узор">
         <div class="feed-controls">
           <button class="button secondary" id="btnSort">↕️ <span id="sortLabel">Сначала новые</span></button>
           <button class="button secondary" id="btnCardSettings" aria-label="Настройки карточек">⚙️</button>
           <button class="button secondary" id="btnSync" aria-label="Обновить">🔄</button>
         </div>
-        <input class="input" id="feedSearch" placeholder="Номер, коллекция или узор">
         <div class="subtext" id="feedMessage">Обновляется каждые 10 секунд</div>
         <div class="pills" id="feedMarkets">
           <button class="pill active" data-market="all">Все</button>
@@ -46,18 +46,30 @@
         </div>
         <div class="card stack">
           <label>Цена, GRAM <div class="columns"><input class="input" id="fMinPrice" type="number" step="0.01" placeholder="От"><input class="input" id="fMaxPrice" type="number" step="0.01" placeholder="До"></div></label>
+          <label>Номера через запятую или диапазоны<input class="input" id="fNumbers" placeholder="7, 11, 100-200"></label>
+          <label class="switch-row">Только редкие номера<input type="checkbox" id="fRareNumbers"></label>
         </div>
         <div class="card stack">
-          <label>Какие лоты присылать<select class="input" id="fDeal">
-            <option value="0">Все (любая цена)</option>
-            <option value="3">Только окуп (от 3% ниже флора)</option>
-            <option value="10">Ниже флора от 10%</option>
-            <option value="20">Ниже флора от 20%</option>
-            <option value="-0.5">По флору и дешевле</option>
-            <option value="-20">Наценка не больше 20%</option>
-            <option value="-50">Наценка не больше 50%</option>
+          <label>Дешевле флора модели, от<select class="input" id="fDeal">
+            <option value="0">Любая</option>
+            <option value="5">5%</option>
+            <option value="10">10%</option>
+            <option value="20">20%</option>
+            <option value="30">30%</option>
           </select></label>
+          <label>Монохром<select class="input" id="fMonochrome"><option value="any">Любой</option><option value="only">Только</option><option value="without">Без</option></select></label>
+          <div><span class="field-label">Маркеты</span><div class="pills filter-markets" id="filterMarkets">
+            <button type="button" class="pill active" data-filter-market="telegram">Telegram</button>
+            <button type="button" class="pill active" data-filter-market="mrkt">MRKT</button>
+            <button type="button" class="pill active" data-filter-market="portals">Portals</button>
+            <button type="button" class="pill active" data-filter-market="fragment">Fragment</button>
+          </div></div>
+          <label class="switch-row">Только окуп (по продажам за 7 дней)<input type="checkbox" id="fOkupOnly"></label>
         </div>
+        <div class="quick-templates"><span class="field-label">Быстрые шаблоны</span><div class="pills">
+          <button type="button" class="pill" id="templateRare">Редкие номера</button>
+          <button type="button" class="pill" id="templateBlack">Чёрный фон (Black / Onyx Black)</button>
+        </div></div>
         <button class="button primary full" id="btnCreateFilter">Создать фильтр</button>
         <div class="stack" id="savedFilters"></div>
       </section>
@@ -77,7 +89,7 @@
       </section>
 
       <section class="tab-panel" id="tab-profile">
-        <div class="card stack"><div class="profile-head"><div class="avatar" id="profileAvatar">N</div><div><strong id="profileName">notigiftbot</strong><div class="badge">Приватный доступ</div></div></div>
+        <div class="card stack"><div class="profile-head"><div class="avatar" id="profileAvatar">N</div><div><strong id="profileName">notigiftbot</strong><div class="badge">Приватный доступ · срок не указан</div></div></div>
           <div class="stats"><div><strong id="statFound">0</strong><small>найдено</small></div><div><strong id="statFilters">0</strong><small>фильтров</small></div><div><strong id="statMarkets">4</strong><small>маркета</small></div></div>
         </div>
         <div class="card stack"><h2>🔔 Последние находки</h2><div id="recentFinds" class="subtext">Пока нет отправленных алертов.</div></div>
@@ -99,6 +111,6 @@
     <div class="picker-options" id="filterPickerOptions"></div>
     <button type="button" class="button primary full" data-close="modalFilterPicker">Готово</button>
   </div></div>
-  <script src="./app.js?v=6"></script>
+  <script src="./app.js?v=7"></script>
 </body>
 </html>
