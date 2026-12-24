@@ -3,6 +3,7 @@
 import { getAllowedUserIds, type Env } from './auth';
 import { sendListingAlert, type FloorSummary } from './bot';
 import { matchesFilter, type FilterRow, type ListingInput } from './filters';
+import { fetchGift } from './gift';
 import { marketFloors } from './floors';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 
@@ -20,17 +21,30 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
       ...r, id,
       buy_url: buildBuyUrl(r.market, r.collection, r.gift_number, r.buy_url),
       tg_url: r.tg_url || buildTgNftUrl(r.collection, r.gift_number),
+      image_url: r.image_url || `https://nft.fragment.com/gift/${r.collection.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}-${r.gift_number}.medium.jpg`,
     });
   }
-  const items = [...byId.values()];
+  let items = [...byId.values()];
   if (!items.length) return { inserted: 0, alerted: 0, alert_failures: 0 };
   const ids = JSON.stringify([...byId.keys()]);
   const names = JSON.stringify([...new Set(items.map((i) => i.collection))]);
 
   const known = await env.DB.prepare(
-    'SELECT id, created_at FROM listings WHERE id IN (SELECT value FROM json_each(?))',
-  ).bind(ids).all<{ id: string; created_at: number }>();
-  const seen = new Map(known.results.map((r) => [r.id, r.created_at]));
+    'SELECT id, created_at, model, model_rarity, backdrop, backdrop_rarity, pattern, pattern_rarity, image_url FROM listings WHERE id IN (SELECT value FROM json_each(?))',
+  ).bind(ids).all<any>();
+  const seen = new Map<string, number>(known.results.map((r) => [r.id, r.created_at]));
+  // Fragment не отдаёт атрибуты в списке: берём из базы или со страницы подарка (до 6 за запуск)
+  const stored = new Map(known.results.filter((r) => r.model !== 'Fragment Lot').map((r) => [r.id, r]));
+  let lookups = 0;
+  for (const i of items) {
+    if (i.model !== 'Fragment Lot') continue;
+    const old = stored.get(i.id!);
+    if (old) { const { id, created_at, ...traits } = old; Object.assign(i, traits); continue; }
+    if (lookups++ >= 6) continue;
+    const gift = await fetchGift(i.collection.replace(/[^a-zA-Z0-9]/g, ''), i.gift_number).catch(() => null);
+    if (gift) Object.assign(i, gift, { collection: i.collection, image_url: gift.image_url || i.image_url });
+  }
+  items = items.filter((i) => i.model !== 'Fragment Lot'); // без атрибутов не шлём, попробуем в следующий запуск
 
   // Флор: минимум среди ДРУГИХ лотов за 24 часа (текущий лот не участвует).
   const rows = (await env.DB.prepare(
@@ -62,8 +76,8 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const values = Object.values(floors);
     i.model_floor = (values.length ? Math.min(...values) : 0);
     i.floor_is_baseline = !i.model_floor;
-    i.collection_floor = i.collection_floor
-      || Math.min(...groups.get(i.collection)!.map((p) => p.price_gram));
+    const others = groups.get(i.collection)!.filter((p) => p.id !== i.id).map((p) => p.price_gram);
+    i.collection_floor = others.length ? Math.min(...others) : 0;
     i.listed_at = i.listed_at || now;
   }
 
@@ -72,7 +86,9 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   await env.DB.prepare(
     `INSERT INTO listings (${COLS.join(',')})
      SELECT ${COLS.map((c) => `json_extract(value,'$.${c}')`).join(',')} FROM json_each(?) WHERE true
-     ON CONFLICT(id) DO UPDATE SET price_gram=excluded.price_gram, model_floor=excluded.model_floor,
+     ON CONFLICT(id) DO UPDATE SET model=excluded.model, model_rarity=excluded.model_rarity,
+       backdrop=excluded.backdrop, backdrop_rarity=excluded.backdrop_rarity, pattern=excluded.pattern,
+       pattern_rarity=excluded.pattern_rarity, image_url=excluded.image_url, price_gram=excluded.price_gram, model_floor=excluded.model_floor,
        collection_floor=excluded.collection_floor, buy_url=excluded.buy_url`,
   ).bind(data).run();
 

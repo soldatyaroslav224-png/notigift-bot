@@ -3,6 +3,8 @@ import { handleBotUpdate } from './bot';
 import type { ListingInput } from './filters';
 import { ingestListings } from './ingest';
 import { parseGiftLink } from './markets';
+import { fetchGift, giftList } from './gift';
+import { marketFloors } from './floors';
 import { POPULAR_COLLECTIONS } from './catalog';
 import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers';
 
@@ -162,6 +164,13 @@ export default {
     if (!user) return json({ error: 'Forbidden' }, 403);
 
     if (path === '/api/catalog' && request.method === 'GET') {
+      const gift = url.searchParams.get('collection');
+      if (gift) {
+        const [models, backdrops, patterns] = await Promise.all(
+          ['models', 'backdrops', 'symbols'].map((kind) => giftList(`${kind}/${encodeURIComponent(gift)}?sorted`)));
+        return json({ models, backdrops, patterns });
+      }
+      const all = await giftList('gifts');
       const [collections, models, backdrops, patterns] = await Promise.all([
         env.DB.prepare("SELECT DISTINCT collection AS value FROM listings WHERE TRIM(collection) != '' ORDER BY collection COLLATE NOCASE").all<{ value: string }>(),
         env.DB.prepare("SELECT DISTINCT model AS value FROM listings WHERE TRIM(model) != '' ORDER BY model COLLATE NOCASE").all<{ value: string }>(),
@@ -174,6 +183,7 @@ export default {
       return json({
         collections: sortUnique([
           ...POPULAR_COLLECTIONS.map(({ name }) => name),
+          ...all.map(({ name }) => name),
           ...(collections.results || []).map(({ value }) => value),
         ]),
         models: sortUnique((models.results || []).map(({ value }) => value)),
@@ -287,14 +297,17 @@ export default {
     if (path === '/api/valuate' && request.method === 'GET') {
       const parsed = parseGiftLink(url.searchParams.get('link') || '');
       if (!parsed) return json({ error: 'Неверный формат ссылки. Пример: t.me/nft/PlushPepe-123' }, 400);
-      const item = await env.DB.prepare(
-        "SELECT * FROM listings WHERE LOWER(REPLACE(collection, ' ', '')) = LOWER(?) AND gift_number = ? ORDER BY listed_at DESC LIMIT 1",
-      ).bind(parsed.slug, parsed.number).first<ListingInput>();
-      if (!item) return json({ error: 'Подарок пока не найден в базе' }, 404);
-      const floors = await env.DB.prepare(
-        'SELECT * FROM model_floors WHERE collection = ? AND model = ? LIMIT 1',
-      ).bind(item.collection, item.model).first();
-      return json({ item, floors });
+      const item: any = await fetchGift(parsed.slug, parsed.number);
+      if (!item) return json({ error: 'Подарок не найден на t.me/nft' }, 404);
+      const offers = (await marketFloors(env, [item])).get(`${item.collection}|${item.model}`) || [];
+      const seen = (await env.DB.prepare(
+        `SELECT market, MIN(price_gram) AS price FROM listings
+         WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 86400 GROUP BY market`,
+      ).bind(item.collection, item.model).all<{ market: string; price: number }>()).results;
+      const floors: Record<string, number> = {};
+      for (const o of [...seen, ...offers]) floors[o.market] = Math.min(floors[o.market] ?? Infinity, o.price);
+      const values = Object.values(floors);
+      return json({ item, floors, estimate: values.length ? Math.min(...values) : 0 });
     }
     if (path === '/api/profile' && request.method === 'GET') {
       const filters = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM filters WHERE user_id = ? OR user_id = 0')

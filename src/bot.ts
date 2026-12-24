@@ -39,10 +39,13 @@ export function formatListingCardHtml(
   const label = MARKET_LABELS[listing.market] || listing.market;
   const usd = listing.price_gram * Number(env.GRAM_TO_USD || '0.72');
   const stars = Math.round(listing.price_gram * Number(env.GRAM_TO_STARS || '48.3'));
-  const floor = listing.floor_is_baseline ? 0 : listing.model_floor || 0;
+  const modelFloor = listing.floor_is_baseline ? 0 : listing.model_floor || 0;
+  const floor = modelFloor || listing.collection_floor || 0;
+  const scope = modelFloor ? 'модели' : 'коллекции';
   const diff = calcDiffPct(listing.price_gram, floor);
   const profit = floor * 0.98 - listing.price_gram; // минус ~2% комиссии при перепродаже
   const headline = diff === null ? '⚪️ <b>ФЛОР НЕИЗВЕСТЕН</b>'
+    : !modelFloor ? `${diff < 0 ? '🟢 ДЕШЕВЛЕ' : '🔴 ДОРОЖЕ'} флора коллекции на ${fmtNum(Math.abs(diff), 1)}%`
     : profit > 0 ? `🟢🟢 <b>ОКУП +${fmtNum(profit)} GRAM</b> (на ${fmtNum(-diff, 1)}% ниже флора)`
       : diff <= 0.5 ? '🟡 <b>ПО ФЛОРУ</b> (с комиссией без прибыли)'
         : `🔴 <b>ПЕРЕПЛАТА +${fmtNum(diff, 1)}%</b>`;
@@ -56,7 +59,7 @@ export function formatListingCardHtml(
     '',
     `🎁 <b>${esc(listing.collection)} #${listing.gift_number}</b> · ${esc(label)}`,
     `💰 Цена: <b>${fmtNum(listing.price_gram)} GRAM</b> (≈$${fmtNum(usd)} · ⭐️${stars.toLocaleString('ru-RU')})`,
-    floor ? `📊 Флор модели: <b>${fmtNum(floor)} GRAM</b>` : '',
+    floor ? `📊 Флор ${scope}: <b>${fmtNum(floor)} GRAM</b>` : '',
     ...markets,
     '',
     trait('Модель', listing.model, listing.model_rarity),
@@ -92,9 +95,6 @@ export async function sendListingAlert(
 }
 
 export async function sendStartMenu(env: Env, chatId: number, username: string): Promise<unknown> {
-  await env.DB.prepare(
-    "INSERT INTO filters (user_id, name) SELECT ?, 'Все новые лоты' WHERE NOT EXISTS (SELECT 1 FROM filters WHERE user_id = ?)",
-  ).bind(chatId, chatId).run();
   const filterStats = await env.DB.prepare(
     'SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM filters WHERE user_id = ? OR user_id = 0',
   ).bind(chatId).first<{ total: number; active: number }>();

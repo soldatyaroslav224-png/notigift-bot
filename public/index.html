@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0c0918">
   <title>NotiGift · Tracker</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
-  <link rel="stylesheet" href="./styles.css?v=5">
+  <link rel="stylesheet" href="./styles.css?v=6">
 </head>
 <body>
   <div class="app">
@@ -88,7 +88,7 @@
     </nav>
   </div>
   <div class="modal hidden" id="modalCardView"><div class="sheet"><header><h2>Вид карточки</h2><button class="close-btn" data-close="modalCardView">✕</button></header>
-    <label class="switch-row">Номер подарка<input type="checkbox" id="optNum" checked></label><label class="switch-row">Цена в Stars<input type="checkbox" id="optStars" checked></label><label class="switch-row">Цена в USDT<input type="checkbox" id="optUsdt" checked></label><label class="switch-row">Флор коллекции<input type="checkbox" id="optColFloor" checked></label><button class="button primary full" id="btnApplyCardView">Применить</button>
+    <label class="switch-row">Номер подарка<input type="checkbox" id="optNum" checked></label><label class="switch-row">Цена в Stars<input type="checkbox" id="optStars" checked></label><label class="switch-row">Цена в USDT<input type="checkbox" id="optUsdt" checked></label><label class="switch-row">Флор коллекции<input type="checkbox" id="optColFloor" checked></label><label class="switch-row">Основная цена<select class="input" id="optUnit"><option value="gram">GRAM</option><option value="stars">Stars</option></select></label><button class="button primary full" id="btnApplyCardView">Применить</button>
   </div></div>
   <div class="modal hidden" id="modalHelp"><div class="sheet"><header><h2>✨ NotiGift</h2><button class="close-btn" data-close="modalHelp">✕</button></header>
     <p><b>📉 Ниже флора</b><br><span class="subtext">Настраивай алерты на лоты дешевле флора модели.</span></p><p><b>🔍 Оценка по ссылке</b><br><span class="subtext">Отправь t.me/nft/... в чат или во вкладку «Аналитика».</span></p><p><b>🛒 Покупка</b><br><span class="subtext">Кнопка «Купить» открывает страницу лота.</span></p><button class="button primary full" data-close="modalHelp">Понятно</button>
@@ -99,6 +99,6 @@
     <div class="picker-options" id="filterPickerOptions"></div>
     <button type="button" class="button primary full" data-close="modalFilterPicker">Готово</button>
   </div></div>
-  <script src="./app.js?v=5"></script>
+  <script src="./app.js?v=6"></script>
 </body>
 </html>

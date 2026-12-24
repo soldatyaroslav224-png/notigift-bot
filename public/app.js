@@ -19,6 +19,7 @@ const state = {
   market: 'all',
   sort: 'newest',
   query: '',
+  chances: {},
   rates: { gram_to_usd: 0.72, gram_to_stars: 48.3 },
   card: { number: true, stars: true, usdt: true, collectionFloor: true },
   catalog: { collections: [...DEFAULT_COLLECTIONS], models: [], backdrops: ['Black', 'Onyx Black'], patterns: [] },
@@ -105,8 +106,10 @@ function renderFeed(items) {
     return;
   }
   list.innerHTML = items.map((item) => {
-    const diff = Number(item.model_floor) > 0
-      ? ((item.price_gram - item.model_floor) / item.model_floor) * 100
+    const base = Number(item.model_floor) || Number(item.collection_floor) || 0;
+    const scope = Number(item.model_floor) > 0 ? 'модели' : 'коллекции';
+    const diff = base > 0
+      ? ((item.price_gram - base) / base) * 100
       : null;
     const pct = diff === null ? '' : `${Math.round(Math.abs(diff))}% ${diff <= -1 ? 'ниже' : diff >= 1 ? 'выше' : 'на'} флора`;
     const barClass = diff === null ? '' : diff <= -1 ? 'good' : diff >= 35 ? 'high' : diff >= 1 ? 'warn' : '';
@@ -116,15 +119,15 @@ function renderFeed(items) {
     const image = typeof item.image_url === 'string' && item.image_url.startsWith('https://')
       ? `<img src="${escapeHtml(item.image_url)}" alt="">`
       : '🎁';
-    const floor = Number(item.model_floor) > 0
-      ? `<div class="floor-bar ${barClass}"><span>Флор модели ${fmt(item.model_floor)}${state.card.collectionFloor && item.collection_floor ? ` · коллекция ${fmt(item.collection_floor)}` : ''}</span><b>${escapeHtml(pct)}</b></div>`
+    const floor = base > 0
+      ? `<div class="floor-bar ${barClass}"><span>Флор ${scope} ${fmt(base)}${state.card.collectionFloor && item.model_floor && item.collection_floor ? ` · коллекция ${fmt(item.collection_floor)}` : ''}</span><b>${escapeHtml(pct)}</b></div>`
       : '';
     const buyUrl = /^https:\/\//i.test(item.buy_url || '') ? item.buy_url : '#';
     return `<article class="gift-card">
       <div class="gift-top"><div class="gift-thumb">${image}</div><div class="gift-meta">
         <div class="gift-title-row"><span class="gift-name">${escapeHtml(item.collection)} ${state.card.number ? `<span class="gift-num">#${escapeHtml(item.gift_number)}</span>` : ''}</span><span class="market-tag">${escapeHtml(labels[item.market] || item.market)}</span></div>
         <div class="gift-traits">${escapeHtml(item.model)} · ${escapeHtml(item.backdrop)} · ${escapeHtml(item.pattern)}</div>
-        <div class="gift-price-row"><div><div class="price-main">${fmt(item.price_gram)} <span class="price-unit">GRAM</span></div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
+        <div class="gift-price-row"><div><div class="price-main">${localStorage.getItem('unit') === 'stars' ? `${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} <span class="price-unit">⭐️</span>` : `${fmt(item.price_gram)} <span class="price-unit">GRAM</span>`}</div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
       </div></div>${floor}</article>`;
   }).join('');
 }
@@ -214,7 +217,7 @@ function renderPickerOptions() {
     const selected = state.filterSelections[field].includes(value);
     button.type = 'button';
     button.className = `picker-option${selected ? ' selected' : ''}`;
-    button.textContent = `${selected ? '☑' : '□'}  ${value}`;
+    button.textContent = `${selected ? '☑' : '□'}  ${value}${state.chances[value] ? ` · ${state.chances[value]}%` : ''}`;
     button.addEventListener('click', () => {
       const current = state.filterSelections[field];
       state.filterSelections[field] = selected
@@ -235,7 +238,17 @@ async function openFilterPicker(field) {
   const options = document.getElementById('filterPickerOptions');
   renderPickerOptions();
   options.scrollTop = 0;
-  loadCatalog().then(renderPickerOptions);
+  loadCatalog().then(async () => {
+    const chosen = state.filterSelections.collections || [];
+    if (field !== 'collections' && chosen.length) {
+      const lists = await Promise.all(chosen.slice(0, 5).map((c) => apiFetch(`/api/catalog?collection=${encodeURIComponent(c)}`).catch(() => ({}))));
+      const found = lists.flatMap((data) => data[field] || []);
+      found.forEach((x) => { state.chances[x.name] = x.chance; });
+      if (found.length) state.catalog[field] = [...new Set(found.map((x) => x.name))];
+      if (found.length) state.catalogLoaded = false;
+    }
+    renderPickerOptions();
+  });
 }
 document.querySelectorAll('[data-picker-field]').forEach((button) => {
   button.addEventListener('click', () => openFilterPicker(button.dataset.pickerField));
@@ -318,7 +331,13 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
   try {
     const data = await apiFetch(`/api/valuate?link=${encodeURIComponent(document.getElementById('valuateInput').value.trim())}`);
     if (data.error) { output.textContent = data.error; return; }
-    output.innerHTML = `<div class="card"><b>${escapeHtml(data.item.collection)} #${escapeHtml(data.item.gift_number)}</b> (${escapeHtml(data.item.model)})<div class="subtext">Цена: ${fmt(data.item.price_gram)} GRAM · Флор модели: ${fmt(data.item.model_floor)} GRAM</div></div>`;
+    const g = data.item;
+    const row = (title, value, chance) => `<div class="row"><span>${title}</span><b>${escapeHtml(value)}${chance ? ` · ${chance}%` : ''}</b></div>`;
+    output.innerHTML = `<div class="card valuation">${g.image_url ? `<img src="${escapeHtml(g.image_url)}" alt="">` : ''}
+      <b>${escapeHtml(g.collection)} #${escapeHtml(g.gift_number)}</b>
+      <strong>${data.estimate ? `≈ ${fmt(data.estimate)} GRAM` : 'Пока нет лотов этой модели'}</strong>
+      ${row('Модель', g.model, g.model_rarity)}${row('Фон', g.backdrop, g.backdrop_rarity)}${row('Узор', g.pattern, g.pattern_rarity)}
+      ${Object.entries(data.floors).map(([m, v]) => row(labels[m] || m, `${fmt(v)} GRAM`)).join('')}</div>`;
   } catch (error) { output.textContent = error.message; }
 });
 async function loadProfile() {
@@ -331,7 +350,7 @@ async function loadProfile() {
     document.getElementById('statFilters').textContent = data.stats?.filters ?? 0;
     const finds = data.recent_finds || [];
     document.getElementById('recentFinds').innerHTML = finds.length
-      ? finds.map((item) => `<div class="card">${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)} — ${fmt(item.price_gram)} GRAM (${escapeHtml(labels[item.market] || item.market)})</div>`).join('')
+      ? finds.map((item) => `<a class="card find" href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener">${/^https:/.test(item.image_url) ? `<img src="${escapeHtml(item.image_url)}" alt="">` : '🎁'}<b>${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)}</b><span>${fmt(item.price_gram)} GRAM · ${escapeHtml(labels[item.market] || item.market)}</span></a>`).join('')
       : 'Пока нет отправленных алертов.';
   } catch (error) { document.getElementById('recentFinds').textContent = error.message; }
 }
@@ -340,6 +359,7 @@ document.getElementById('btnCardSettings').addEventListener('click', () => docum
 document.getElementById('btnHelp').addEventListener('click', () => document.getElementById('modalHelp').classList.remove('hidden'));
 document.querySelectorAll('[data-close]').forEach((button) => button.addEventListener('click', () => document.getElementById(button.dataset.close).classList.add('hidden')));
 document.getElementById('btnApplyCardView').addEventListener('click', () => {
+  localStorage.setItem('unit', document.getElementById('optUnit').value);
   state.card.number = document.getElementById('optNum').checked;
   state.card.stars = document.getElementById('optStars').checked;
   state.card.usdt = document.getElementById('optUsdt').checked;

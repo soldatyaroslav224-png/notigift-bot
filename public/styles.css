@@ -29,3 +29,17 @@ button { cursor: pointer; color: inherit; }
 .bottom-nav { position: fixed; z-index: 3; bottom: 0; left: 50%; transform: translateX(-50%); display: grid; grid-template-columns: repeat(4,1fr); width: 100%; max-width: 480px; padding: 8px 6px 14px; border-top: 1px solid var(--border); background: #0c0918f5; }.nav-btn { display: flex; flex-direction: column; align-items: center; gap: 3px; border: 0; background: transparent; color: var(--muted); font-size: 18px; }.nav-btn span { font-size: 11px; }.nav-btn.active { color: var(--accent); }
 .modal { position: fixed; z-index: 5; inset: 0; display: flex; align-items: flex-end; justify-content: center; background: #000a; }.modal.hidden { display: none; }.sheet { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 480px; padding: 18px 16px 28px; border-radius: 22px 22px 0 0; background: var(--surface); }.sheet header { display: flex; justify-content: space-between; align-items: center; }.close-btn { width: 34px; height: 34px; padding: 0; }
 .picker-field { display: flex; flex-direction: column; gap: 6px; color: var(--muted); font-size: 13px; }.picker-trigger { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; padding: 10px 12px; color: var(--text); text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 12px; }.picker-trigger span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }.picker-trigger b { flex: 0 0 auto; color: var(--accent); font-size: 12px; }.picker-sheet { max-height: min(82vh, 720px); }.picker-options { display: flex; flex-direction: column; gap: 7px; min-height: 80px; overflow-y: auto; overscroll-behavior: contain; }.picker-option { width: 100%; padding: 11px 12px; text-align: left; background: var(--bg); border: 1px solid var(--border); border-radius: 11px; }.picker-option.selected { border-color: var(--accent); background: #9b87f526; }.picker-empty { padding: 14px; color: var(--muted); text-align: center; }
+
+/* серо-чёрная тема */
+:root { --bg:#0a0a0b; --surface:#151517; --surface2:#1e1e21; --accent:#e4e4e7; --blue:#a1a1aa; }
+body { background: linear-gradient(180deg,#1a1a1d 0,#0a0a0b 420px) fixed; }
+.card,.gift-card { background: linear-gradient(145deg,#1b1b1e,#111113); animation: rise .35s ease both; }
+.button.primary,.buy-btn,.avatar { background: linear-gradient(135deg,#f4f4f5,#a1a1aa); color:#0a0a0b; }
+.bottom-nav { background:#0d0d0ef2; }
+button,.pill,.find { transition: transform .15s ease, opacity .2s ease; } button:active,.find:active { transform: scale(.96); }
+@keyframes rise { from { opacity:0; transform: translateY(8px); } }
+@media (prefers-reduced-motion: reduce) { * { animation:none !important; transition:none !important; } }
+#recentFinds { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.find { display:flex; flex-direction:column; gap:4px; color:var(--text); text-decoration:none; }
+.find img,.valuation img { width:100%; border-radius:12px; } .valuation { display:flex; flex-direction:column; gap:8px; }
+.valuation strong { font-size:26px; } .valuation .row { display:flex; justify-content:space-between; gap:10px; }
