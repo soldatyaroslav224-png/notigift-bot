@@ -1,5 +1,4 @@
-// Set this to the deployed Worker URL (without a trailing slash).
-const API_BASE = window.API_BASE || 'notigift-bot.xdezzzka.workers.dev';
+const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev';
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
@@ -29,8 +28,15 @@ async function apiFetch(path, options = {}) {
     ...options.headers,
   };
   const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
-  const data = await response.json();
-  if (!response.ok && response.status !== 404) throw new Error(data.error || `HTTP ${response.status}`);
+  const text = await response.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    throw new Error('Invalid JSON response');
+  }
+  if (!response.ok) throw new Error(data?.error || `HTTP ${response.status}`);
   return data;
 }
 
@@ -54,10 +60,23 @@ async function loadFeed() {
   try {
     const data = await apiFetch(`/api/feed?${query}`);
     if (data.rates) state.rates = data.rates;
+    renderMarketStatuses(data.markets || []);
     renderFeed(data.items || []);
   } catch (error) {
     list.textContent = `Не удалось загрузить ленту: ${error.message}`;
   }
+}
+function renderMarketStatuses(markets) {
+  const status = document.getElementById('marketStatuses');
+  status.textContent = markets.map((market) => {
+    const name = labels[market.market] || market.market;
+    const icon = market.ok
+      ? '🟢'
+      : /(?:TOKEN|AUTH) is not configured/i.test(market.last_error || '')
+        ? '⚪️'
+        : '🔴';
+    return `${icon} ${name}`;
+  }).join(' · ');
 }
 function renderFeed(items) {
   const list = document.getElementById('feedList');

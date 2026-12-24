@@ -11,7 +11,7 @@ function fmtNum(value: number, digits = 2): string {
 }
 
 export async function tgApi(env: Env, method: string, body: Record<string, unknown>): Promise<unknown> {
-  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/${method}`, {
+  const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN.trim()}/${method}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -131,11 +131,11 @@ export async function handleBotUpdate(env: Env, update: any): Promise<void> {
 
   if (!isUserAllowed(env, userId)) {
     await tgApi(env, 'sendMessage', {
-      chat_id: chatId, text: `🔒 Это приватный бот.\nТвой Telegram ID: <code>${userId}</code>`, parse_mode: 'HTML',
+      chat_id: chatId, text: `Приватный бот. Твой Telegram ID: ${userId}`,
     });
     return;
   }
-  if (text.startsWith('/start') || text.startsWith('/menu')) {
+  if (/^\/start(?:@notigiftbot)?(?:\s|$)/i.test(text) || /^\/menu(?:\s|$)/i.test(text)) {
     await sendStartMenu(env, chatId, username);
     return;
   }

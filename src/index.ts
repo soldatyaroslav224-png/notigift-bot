@@ -187,11 +187,44 @@ export default {
 
     if (path === '/' || path === '/api/health') {
       const status = await env.DB.prepare('SELECT * FROM market_status').all();
-      return json({ ok: true, service: 'notigift-bot', markets: status.results || [] });
+      const listings = await env.DB.prepare('SELECT COUNT(*) AS total FROM listings')
+        .first<{ total: number }>();
+      return json({
+        ok: true, service: 'notigift-bot', markets: status.results || [], listings_total: listings?.total ?? 0,
+      });
+    }
+    if (path === '/api/bot-check' && request.method === 'GET') {
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN.trim()}/getMe`);
+        const data = await response.json() as {
+          ok?: boolean;
+          result?: { username?: string; id?: number };
+          description?: string;
+        };
+        return json({
+          ok: Boolean(response.ok && data.ok),
+          bot_username: data.result?.username ?? null,
+          bot_id: data.result?.id ?? null,
+          webapp_url: env.WEBAPP_URL,
+          allowed_user_ids: getAllowedUserIds(env),
+          telegram_error: response.ok && data.ok ? null : data.description || `HTTP ${response.status}`,
+        });
+      } catch (error) {
+        return json({
+          ok: false,
+          bot_username: null,
+          bot_id: null,
+          webapp_url: env.WEBAPP_URL,
+          allowed_user_ids: getAllowedUserIds(env),
+          telegram_error: error instanceof Error ? error.message : String(error),
+        });
+      }
     }
     if (path === '/webhook' && request.method === 'POST') {
       const update = await request.json();
-      ctx.waitUntil(handleBotUpdate(env, update));
+      const botEnv = { ...env, BOT_TOKEN: env.BOT_TOKEN.trim() };
+      ctx.waitUntil(handleBotUpdate(botEnv, update)
+        .catch((err) => console.error('handleBotUpdate error:', err?.stack || err)));
       return new Response('OK');
     }
 
