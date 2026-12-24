@@ -39,20 +39,13 @@
         <div class="card stack">
           <label>Название<input class="input" id="fName" value="Новый фильтр"></label>
           <label class="switch-row">Уведомления по фильтру<input type="checkbox" id="fEnabled" checked></label>
-          <label>Коллекции<input class="input" id="fCollections" placeholder="Через запятую; пусто = любая"></label>
-          <label>Модели<input class="input" id="fModels" placeholder="Например: Satis-fire, Viking"></label>
-          <label>Фоны<input class="input" id="fBackdrops" placeholder="Например: Grape, Emerald"></label>
-          <label>Узоры<input class="input" id="fPatterns" placeholder="Например: Dessert, Jewel"></label>
+          <div class="picker-field"><span>Коллекции</span><button type="button" class="picker-trigger" data-picker-field="collections"><span id="fCollectionsPreview">Любая</span><b>Выбрать</b></button></div>
+          <div class="picker-field"><span>Модели</span><button type="button" class="picker-trigger" data-picker-field="models"><span id="fModelsPreview">Любая</span><b>Выбрать</b></button></div>
+          <div class="picker-field"><span>Фоны</span><button type="button" class="picker-trigger" data-picker-field="backdrops"><span id="fBackdropsPreview">Любая</span><b>Выбрать</b></button></div>
+          <div class="picker-field"><span>Узоры</span><button type="button" class="picker-trigger" data-picker-field="patterns"><span id="fPatternsPreview">Любая</span><b>Выбрать</b></button></div>
         </div>
         <div class="card stack">
           <label>Цена, GRAM <div class="columns"><input class="input" id="fMinPrice" type="number" step="0.01" placeholder="От"><input class="input" id="fMaxPrice" type="number" step="0.01" placeholder="До"></div></label>
-          <label>Номера <input class="input" id="fNumbers" placeholder="7777, 1-100"></label>
-          <label class="switch-row">Только редкие номера<input type="checkbox" id="fRare"></label>
-          <label>Минимум ниже флора, %<select class="input" id="fBelowFloor"><option value="0">Любой</option><option value="5">5%</option><option value="10">10%</option><option value="20">20%</option><option value="30">30%</option></select></label>
-          <label>Монохром<select class="input" id="fMono"><option value="any">Любой</option><option value="only">Только</option><option value="without">Без</option></select></label>
-          <div><label>Маркеты</label><div class="pills" id="fMarkets">
-            <button type="button" class="pill" data-market="telegram">Telegram</button><button type="button" class="pill" data-market="mrkt">MRKT</button><button type="button" class="pill" data-market="portals">Portals</button><button type="button" class="pill" data-market="fragment">Fragment</button>
-          </div><span class="subtext">Ничего не выбрано — все маркеты</span></div>
         </div>
         <button class="button primary full" id="btnCreateFilter">Создать фильтр</button>
         <div class="stack" id="savedFilters"></div>
@@ -88,6 +81,12 @@
   </div></div>
   <div class="modal hidden" id="modalHelp"><div class="sheet"><header><h2>✨ NotiGift</h2><button class="close-btn" data-close="modalHelp">✕</button></header>
     <p><b>📉 Ниже флора</b><br><span class="subtext">Настраивай алерты на лоты дешевле флора модели.</span></p><p><b>🔍 Оценка по ссылке</b><br><span class="subtext">Отправь t.me/nft/... в чат или во вкладку «Аналитика».</span></p><p><b>🛒 Покупка</b><br><span class="subtext">Кнопка «Купить» открывает страницу лота.</span></p><button class="button primary full" data-close="modalHelp">Понятно</button>
+  </div></div>
+  <div class="modal hidden" id="modalFilterPicker"><div class="sheet picker-sheet"><header><h2 id="filterPickerTitle">Выбор</h2><button class="close-btn" data-close="modalFilterPicker" aria-label="Закрыть">✕</button></header>
+    <button type="button" class="button secondary" id="btnPickerAny">Any (Любая)</button>
+    <input class="input" id="filterPickerSearch" placeholder="Поиск">
+    <div class="picker-options" id="filterPickerOptions"></div>
+    <button type="button" class="button primary full" data-close="modalFilterPicker">Готово</button>
   </div></div>
   <script src="./app.js"></script>
 </body>

@@ -14,6 +14,7 @@ export interface ListingInput {
   price_gram: number;
   model_floor?: number;
   collection_floor?: number;
+  floor_is_baseline?: boolean;
   is_monochrome?: boolean | number;
   image_url?: string;
   buy_url?: string;
@@ -93,10 +94,15 @@ export function matchesFilter(
     [filter.backdrops_json, listing.backdrop],
     [filter.patterns_json, listing.pattern],
   ];
-  if (fields.some(([raw, value]) => {
-    const accepted = parseList(raw);
-    return accepted.length > 0 && !accepted.includes(value.toLowerCase());
-  })) return { ok: false, reason: '' };
+  const selections = fields.map(([raw, value]) => ({
+    accepted: parseList(raw),
+    value: value.toLowerCase(),
+  }));
+  const isAnyFilter = selections.every(({ accepted }) => accepted.length === 0)
+    && (filter.min_below_floor_pct || 0) <= 0
+    && filter.monochrome_mode === 'any';
+  if (!isAnyFilter && selections.some(({ accepted, value }) =>
+    accepted.length > 0 && !accepted.includes(value))) return { ok: false, reason: '' };
 
   if (filter.min_price != null && listing.price_gram < filter.min_price) return { ok: false, reason: '' };
   if (filter.max_price != null && listing.price_gram > filter.max_price) return { ok: false, reason: '' };

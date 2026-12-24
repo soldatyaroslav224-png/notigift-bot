@@ -16,8 +16,11 @@ export async function tgApi(env: Env, method: string, body: Record<string, unkno
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   });
-  if (!response.ok) throw new Error(`Telegram API ${method} failed: HTTP ${response.status}`);
-  return response.json();
+  const data = await response.json() as { ok?: boolean; description?: string };
+  if (!response.ok || data.ok !== true) {
+    throw new Error(`Telegram API ${method} failed: ${data.description || `HTTP ${response.status}`}`);
+  }
+  return data;
 }
 
 export interface FloorSummary {
@@ -36,14 +39,14 @@ export function formatListingCardHtml(
   const label = MARKET_LABELS[listing.market] || listing.market;
   const usd = listing.price_gram * Number(env.GRAM_TO_USD || '0.72');
   const stars = Math.round(listing.price_gram * Number(env.GRAM_TO_STARS || '48.3'));
-  const diff = calcDiffPct(listing.price_gram, listing.model_floor || 0);
-  let diffLine = '';
-  if (diff !== null) {
-    const pct = Math.round(Math.abs(diff));
-    diffLine = diff <= -1
-      ? `📉 <b>${pct}% ниже флора модели</b>`
-      : diff >= 1 ? `⚠️ ${pct}% выше флора модели` : '➖ По флору модели';
-  }
+  const diff = listing.floor_is_baseline ? null : calcDiffPct(listing.price_gram, listing.model_floor || 0);
+  const diffLine = diff === null
+    ? '➖ Первый лот / базовый флор'
+    : diff < 0
+      ? `📉 <b>${fmtNum(Math.abs(diff), 1)}% ниже флора модели</b>`
+      : diff > 0
+        ? `⚠️ ${fmtNum(diff, 1)}% выше флора модели`
+        : '➖ На уровне флора модели';
   const marketFloors = [
     floors?.floor_portals && `Portals от ${fmtNum(floors.floor_portals)}`,
     floors?.floor_telegram && `Telegram от ${fmtNum(floors.floor_telegram)}`,
@@ -60,7 +63,7 @@ export function formatListingCardHtml(
     const collectionFloor = listing.collection_floor ? ` · коллекция ${fmtNum(listing.collection_floor)}` : '';
     lines.push(`📊 Флор модели <b>${fmtNum(listing.model_floor)}</b>${collectionFloor}`);
   }
-  if (diffLine) lines.push(diffLine);
+  lines.push(diffLine);
   if (marketFloors.length) lines.push(`💹 За 24ч: ${marketFloors.join(' · ')}`);
   if (listing.is_monochrome) lines.push('⚫️ Monochrome');
   if (reason) lines.push(`🎯 <i>Почему пришло: "${esc(reason)}"</i>`);

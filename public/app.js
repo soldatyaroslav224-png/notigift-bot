@@ -1,4 +1,4 @@
-const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev'.replace(/\/+$/, '');
+const API_BASE = 'https://notigift-bot.xdezzzka.workers.dev';
 const tg = window.Telegram?.WebApp;
 if (tg) {
   tg.ready();
@@ -13,7 +13,9 @@ const state = {
   query: '',
   rates: { gram_to_usd: 0.72, gram_to_stars: 48.3 },
   card: { number: true, stars: true, usdt: true, collectionFloor: true },
-  markets: new Set(),
+  catalog: null,
+  activePicker: null,
+  filterSelections: { collections: [], models: [], backdrops: [], patterns: [] },
 };
 const labels = { telegram: 'Telegram', mrkt: 'MRKT', portals: 'Portals', fragment: 'Fragment' };
 const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => ({
@@ -135,31 +137,103 @@ document.getElementById('btnSync').addEventListener('click', async () => {
   } catch (error) { showError(message, error); }
 });
 
-function csv(value) { return String(value || '').split(',').map((part) => part.trim()).filter(Boolean); }
-document.querySelectorAll('#fMarkets .pill').forEach((pill) => pill.addEventListener('click', () => {
-  const market = pill.dataset.market;
-  if (state.markets.has(market)) { state.markets.delete(market); pill.classList.remove('active'); }
-  else { state.markets.add(market); pill.classList.add('active'); }
-}));
+const pickerFields = {
+  collections: { title: 'Коллекции', preview: 'fCollectionsPreview' },
+  models: { title: 'Модели', preview: 'fModelsPreview' },
+  backdrops: { title: 'Фоны', preview: 'fBackdropsPreview' },
+  patterns: { title: 'Узоры', preview: 'fPatternsPreview' },
+};
+async function loadCatalog() {
+  if (!state.catalog) state.catalog = await apiFetch('/api/catalog');
+  return state.catalog;
+}
+function updateFilterPreview(field) {
+  const selected = state.filterSelections[field];
+  document.getElementById(pickerFields[field].preview).textContent = selected.length ? selected.join(', ') : 'Любая';
+}
+function renderPickerOptions() {
+  const field = state.activePicker;
+  if (!field || !state.catalog) return;
+  const options = document.getElementById('filterPickerOptions');
+  const query = document.getElementById('filterPickerSearch').value.trim().toLocaleLowerCase();
+  const values = (state.catalog[field] || []).filter((value) => value.toLocaleLowerCase().includes(query));
+  options.replaceChildren();
+  if (!values.length) {
+    const empty = document.createElement('div');
+    empty.className = 'picker-empty';
+    empty.textContent = 'Ничего не найдено';
+    options.append(empty);
+    return;
+  }
+  for (const value of values) {
+    const button = document.createElement('button');
+    const selected = state.filterSelections[field].includes(value);
+    button.type = 'button';
+    button.className = `picker-option${selected ? ' selected' : ''}`;
+    button.textContent = `${selected ? '☑' : '□'}  ${value}`;
+    button.addEventListener('click', () => {
+      const current = state.filterSelections[field];
+      state.filterSelections[field] = selected
+        ? current.filter((item) => item !== value)
+        : [...current, value];
+      updateFilterPreview(field);
+      renderPickerOptions();
+    });
+    options.append(button);
+  }
+}
+async function openFilterPicker(field) {
+  if (!pickerFields[field]) return;
+  state.activePicker = field;
+  document.getElementById('filterPickerTitle').textContent = pickerFields[field].title;
+  document.getElementById('filterPickerSearch').value = '';
+  document.getElementById('modalFilterPicker').classList.remove('hidden');
+  const options = document.getElementById('filterPickerOptions');
+  options.textContent = 'Загрузка…';
+  try {
+    await loadCatalog();
+    renderPickerOptions();
+  } catch (error) {
+    options.textContent = `Не удалось загрузить список: ${error.message}`;
+  }
+}
+document.querySelectorAll('[data-picker-field]').forEach((button) => {
+  button.addEventListener('click', () => openFilterPicker(button.dataset.pickerField));
+});
+document.getElementById('filterPickerSearch').addEventListener('input', renderPickerOptions);
+document.getElementById('btnPickerAny').addEventListener('click', () => {
+  const field = state.activePicker;
+  if (!field) return;
+  state.filterSelections[field] = [];
+  updateFilterPreview(field);
+  renderPickerOptions();
+});
+document.querySelectorAll('[data-close="modalFilterPicker"]').forEach((button) => {
+  button.addEventListener('click', () => { state.activePicker = null; });
+});
 document.getElementById('btnCreateFilter').addEventListener('click', async () => {
   const payload = {
     name: document.getElementById('fName').value,
     enabled: document.getElementById('fEnabled').checked,
-    collections: csv(document.getElementById('fCollections').value),
-    models: csv(document.getElementById('fModels').value),
-    backdrops: csv(document.getElementById('fBackdrops').value),
-    patterns: csv(document.getElementById('fPatterns').value),
+    collections: state.filterSelections.collections,
+    models: state.filterSelections.models,
+    backdrops: state.filterSelections.backdrops,
+    patterns: state.filterSelections.patterns,
     min_price: document.getElementById('fMinPrice').value,
     max_price: document.getElementById('fMaxPrice').value,
-    numbers_expr: document.getElementById('fNumbers').value,
-    rare_numbers_only: document.getElementById('fRare').checked,
-    min_below_floor_pct: Number(document.getElementById('fBelowFloor').value),
-    monochrome_mode: document.getElementById('fMono').value,
-    markets: [...state.markets],
+    numbers_expr: '',
+    rare_numbers_only: false,
+    min_below_floor_pct: 0,
+    monochrome_mode: 'any',
+    markets: [],
   };
   try {
     await apiFetch('/api/filters', { method: 'POST', body: JSON.stringify(payload) });
     tg?.HapticFeedback?.notificationOccurred('success');
+    state.filterSelections = { collections: [], models: [], backdrops: [], patterns: [] };
+    for (const field of Object.keys(pickerFields)) updateFilterPreview(field);
+    document.getElementById('fMinPrice').value = '';
+    document.getElementById('fMaxPrice').value = '';
     await loadFilters();
   } catch (error) { alert(`Не удалось создать фильтр: ${error.message}`); }
 });
@@ -167,7 +241,13 @@ async function loadFilters() {
   const box = document.getElementById('savedFilters');
   try {
     const { items = [] } = await apiFetch('/api/filters');
-    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">${filter.min_below_floor_pct > 0 ? `-${fmt(filter.min_below_floor_pct)}% от флора · ` : ''}Монохром: ${escapeHtml(filter.monochrome_mode)}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
+    const selectedList = (raw) => {
+      try {
+        const values = JSON.parse(raw || '[]');
+        return Array.isArray(values) && values.length ? values.join(', ') : 'Любая';
+      } catch { return 'Любая'; }
+    };
+    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
     box.querySelectorAll('[data-delete]').forEach((button) => button.addEventListener('click', async () => {
       try { await apiFetch(`/api/filters/${button.dataset.delete}`, { method: 'DELETE' }); await loadFilters(); }
       catch (error) { alert(error.message); }

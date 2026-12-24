@@ -2,7 +2,8 @@ import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser
 import { handleBotUpdate, sendListingAlert, type FloorSummary } from './bot';
 import { matchesFilter, type FilterRow, type ListingInput } from './filters';
 import { buildBuyUrl, buildTgNftUrl, parseGiftLink } from './markets';
-import { syncAllMarkets } from './scrapers';
+import { POPULAR_COLLECTIONS } from './catalog';
+import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -32,6 +33,7 @@ function validListing(value: unknown): value is ListingInput {
 async function updateUnifiedFloor(env: Env, item: ListingInput): Promise<FloorSummary & {
   floor_gram: number;
   collection_floor_gram: number;
+  floor_known: boolean;
 }> {
   const existing = await env.DB.prepare(
     'SELECT * FROM model_floors WHERE collection = ? AND model = ? LIMIT 1',
@@ -42,6 +44,10 @@ async function updateUnifiedFloor(env: Env, item: ListingInput): Promise<FloorSu
     floor_mrkt: existing?.floor_mrkt ?? null,
     floor_fragment: existing?.floor_fragment ?? null,
   };
+  const floorKnown = Object.values(floors).some((value) =>
+    typeof value === 'number' && value > 0 && Number.isFinite(value))
+    || (Number.isFinite(existing?.floor_gram) && existing.floor_gram > 0)
+    || Boolean(item.model_floor && item.model_floor > 0);
   const key = `floor_${item.market}`;
   floors[key] = Math.min(floors[key] ?? Infinity, item.price_gram);
   const values = Object.values(floors).filter((value): value is number =>
@@ -65,6 +71,7 @@ async function updateUnifiedFloor(env: Env, item: ListingInput): Promise<FloorSu
   return {
     floor_gram: Number(floor.toFixed(2)),
     collection_floor_gram: Number(collectionFloor.toFixed(2)),
+    floor_known: floorKnown,
     floor_portals: floors.floor_portals,
     floor_telegram: floors.floor_telegram,
     floor_mrkt: floors.floor_mrkt,
@@ -72,16 +79,19 @@ async function updateUnifiedFloor(env: Env, item: ListingInput): Promise<FloorSu
   };
 }
 
-async function ingestListings(env: Env, items: ListingInput[]): Promise<{ inserted: number; alerted: number }> {
+async function ingestListings(
+  env: Env,
+  items: ListingInput[],
+): Promise<{ inserted: number; alerted: number; alert_failures: number }> {
   const activeFilters = (await env.DB.prepare('SELECT * FROM filters WHERE enabled = 1').all<FilterRow>()).results || [];
   const allowedUsers = getAllowedUserIds(env);
   let inserted = 0;
   let alerted = 0;
+  let alertFailures = 0;
 
   for (const raw of items) {
     const id = raw.id || `${raw.market}-${raw.collection.replace(/\s+/g, '').toLowerCase()}-${raw.gift_number}`;
     const exists = await env.DB.prepare('SELECT id FROM listings WHERE id = ?').bind(id).first();
-    if (exists) continue;
 
     const floors = await updateUnifiedFloor(env, raw);
     const modelFloor = raw.model_floor && raw.model_floor > 0 ? raw.model_floor : floors.floor_gram;
@@ -91,43 +101,55 @@ async function ingestListings(env: Env, items: ListingInput[]): Promise<{ insert
     const buyUrl = buildBuyUrl(raw.market, raw.collection, raw.gift_number, raw.buy_url);
     const tgUrl = raw.tg_url || buildTgNftUrl(raw.collection, raw.gift_number);
     const listedAt = raw.listed_at || Math.floor(Date.now() / 1000);
-    await env.DB.prepare(
-      `INSERT INTO listings
-       (id, market, collection, gift_number, model, model_rarity, backdrop, backdrop_rarity,
-        pattern, pattern_rarity, price_gram, model_floor, collection_floor, is_monochrome,
-        image_url, buy_url, tg_url, listed_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-    ).bind(
-      id, raw.market, raw.collection, raw.gift_number, raw.model, raw.model_rarity ?? 0,
-      raw.backdrop, raw.backdrop_rarity ?? 0, raw.pattern, raw.pattern_rarity ?? 0,
-      raw.price_gram, modelFloor, collectionFloor, raw.is_monochrome ? 1 : 0,
-      raw.image_url || '', buyUrl, tgUrl, listedAt,
-    ).run();
-    inserted++;
+    if (!exists) {
+      await env.DB.prepare(
+        `INSERT INTO listings
+         (id, market, collection, gift_number, model, model_rarity, backdrop, backdrop_rarity,
+          pattern, pattern_rarity, price_gram, model_floor, collection_floor, is_monochrome,
+          image_url, buy_url, tg_url, listed_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      ).bind(
+        id, raw.market, raw.collection, raw.gift_number, raw.model, raw.model_rarity ?? 0,
+        raw.backdrop, raw.backdrop_rarity ?? 0, raw.pattern, raw.pattern_rarity ?? 0,
+        raw.price_gram, modelFloor, collectionFloor, raw.is_monochrome ? 1 : 0,
+        raw.image_url || '', buyUrl, tgUrl, listedAt,
+      ).run();
+      inserted++;
+    }
 
     const enriched: ListingInput = {
       ...raw, id, model_floor: modelFloor, collection_floor: collectionFloor,
+      floor_is_baseline: !floors.floor_known,
       buy_url: buyUrl, tg_url: tgUrl, listed_at: listedAt,
     };
+    const recipients = new Map<number, { reason: string; filterId: number }>();
     for (const filter of activeFilters) {
-      if (filter.user_id > 0 && !allowedUsers.includes(filter.user_id)) continue;
+      if (filter.user_id !== 0 && !allowedUsers.includes(filter.user_id)) continue;
       const match = matchesFilter(enriched, filter);
       if (!match.ok) continue;
-      const recipients = filter.user_id > 0 ? [filter.user_id] : allowedUsers;
-      for (const recipient of recipients) {
-        const duplicate = await env.DB.prepare(
-          'SELECT 1 FROM sent_alerts WHERE listing_id = ? AND user_id = ?',
-        ).bind(id, recipient).first();
-        if (duplicate) continue;
-        await sendListingAlert(env, recipient, enriched, match.reason, floors);
+      const filterRecipients = filter.user_id === 0 ? allowedUsers : [filter.user_id];
+      for (const recipient of filterRecipients) {
+        if (!recipients.has(recipient)) recipients.set(recipient, { reason: match.reason, filterId: filter.id });
+      }
+    }
+    for (const [recipient, { reason, filterId }] of recipients) {
+      const duplicate = await env.DB.prepare(
+        'SELECT 1 FROM sent_alerts WHERE listing_id = ? AND user_id = ?',
+      ).bind(id, recipient).first();
+      if (duplicate) continue;
+      try {
+        await sendListingAlert(env, recipient, enriched, reason, floors);
         await env.DB.prepare(
           'INSERT OR IGNORE INTO sent_alerts (listing_id, user_id, filter_id, reason) VALUES (?, ?, ?, ?)',
-        ).bind(id, recipient, filter.id, match.reason).run();
+        ).bind(id, recipient, filterId, reason).run();
         alerted++;
+      } catch (error) {
+        alertFailures++;
+        console.error('Listing alert delivery failed:', { listingId: id, userId: recipient, error });
       }
     }
   }
-  return { inserted, alerted };
+  return { inserted, alerted, alert_failures: alertFailures };
 }
 
 async function handleIngest(request: Request, env: Env): Promise<Response> {
@@ -227,9 +249,56 @@ export default {
         .catch((err) => console.error('handleBotUpdate error:', err?.stack || err)));
       return new Response('OK');
     }
+    if (path === '/api/fragment-debug' && request.method === 'GET') {
+      const fragmentUrl = 'https://fragment.com/gifts/plushpepe?filter=sale&sort=listed';
+      try {
+        const { response, html } = await fetchFragmentPage(fragmentUrl);
+        const parsed = parseFragmentPage(html, 'plushpepe');
+        return json({
+          ok: response.ok && parsed.items.length > 0,
+          url: fragmentUrl,
+          status: response.status,
+          html_length: html.length,
+          links_found: parsed.linksFound,
+          sample_lots: parsed.items.slice(0, 5),
+          first_error: parsed.firstError || (!response.ok ? `HTTP ${response.status}` : null),
+        });
+      } catch (error) {
+        return json({
+          ok: false,
+          url: fragmentUrl,
+          status: null,
+          html_length: 0,
+          links_found: 0,
+          sample_lots: [],
+          first_error: error instanceof Error ? error.message : String(error),
+        });
+      }
+    }
 
     const user = await authenticate(request, env);
     if (!user) return json({ error: 'Forbidden' }, 403);
+
+    if (path === '/api/catalog' && request.method === 'GET') {
+      const [collections, models, backdrops, patterns] = await Promise.all([
+        env.DB.prepare("SELECT DISTINCT collection AS value FROM listings WHERE TRIM(collection) != '' ORDER BY collection COLLATE NOCASE").all<{ value: string }>(),
+        env.DB.prepare("SELECT DISTINCT model AS value FROM listings WHERE TRIM(model) != '' ORDER BY model COLLATE NOCASE").all<{ value: string }>(),
+        env.DB.prepare("SELECT DISTINCT backdrop AS value FROM listings WHERE TRIM(backdrop) != '' ORDER BY backdrop COLLATE NOCASE").all<{ value: string }>(),
+        env.DB.prepare("SELECT DISTINCT pattern AS value FROM listings WHERE TRIM(pattern) != '' ORDER BY pattern COLLATE NOCASE").all<{ value: string }>(),
+      ]);
+      const sortUnique = (values: string[]) => [...new Map(
+        values.map((value): [string, string] => [value.toLocaleLowerCase('en'), value]),
+      ).values()].sort((a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' }));
+      return json({
+        collections: sortUnique([
+          ...POPULAR_COLLECTIONS.map(({ name }) => name),
+          ...(collections.results || []).map(({ value }) => value),
+        ]),
+        models: sortUnique((models.results || []).map(({ value }) => value)),
+        backdrops: sortUnique((backdrops.results || []).map(({ value }) => value)),
+        patterns: sortUnique((patterns.results || []).map(({ value }) => value)),
+      });
+    }
 
     if (path === '/api/sync' && request.method === 'POST') {
       const { results, allItems } = await syncAllMarkets(env);
@@ -370,6 +439,7 @@ export default {
       console.log('Live sync done:', JSON.stringify({
         inserted: ingested.inserted,
         alerted: ingested.alerted,
+        alert_failures: ingested.alert_failures,
         markets: results.map((result) => `${result.market}:${result.ok ? result.items.length : result.error}`),
       }));
     })());

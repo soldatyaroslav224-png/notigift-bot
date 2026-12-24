@@ -1,5 +1,6 @@
 import type { Env } from './auth';
 import type { ListingInput, Market } from './filters';
+import { POPULAR_COLLECTIONS, collectionNameForSlug } from './catalog';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 
 export interface ScrapeResult {
@@ -13,67 +14,154 @@ function stripTags(html: string): string {
   return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+let fragmentRotation = 0;
+
+function decodeHtml(value: string): string {
+  return value
+    .replace(/&amp;/gi, '&')
+    .replace(/&#39;|&apos;/gi, "'")
+    .replace(/&quot;/gi, '"')
+    .replace(/&nbsp;/gi, ' ');
+}
+
+function collectionTitle(slug: string, heading: string): string {
+  const known = collectionNameForSlug(slug);
+  if (known) return known;
+  if (heading) return heading;
+  return slug.replace(/[-_]/g, ' ').replace(/\b\w/g, (letter) => letter.toUpperCase());
+}
+
+function priceFromHtml(html: string): number | null {
+  const parseAmount = (value: string): number | null => {
+    const match = decodeHtml(stripTags(value)).match(/(\d[\d,\s]*(?:\.\d+)?)/);
+    if (!match) return null;
+    const price = Number(match[1].replace(/[,\s]/g, ''));
+    return Number.isFinite(price) && price > 0 ? price : null;
+  };
+  const tmValueAttribute = html.match(/class=["'][^"']*\btm-value\b[^"']*["'][^>]*data-value=["']([^"']+)["']/i);
+  if (tmValueAttribute) {
+    const price = parseAmount(tmValueAttribute[1]);
+    if (price) return price;
+  }
+  const tmValue = html.match(/class=["'][^"']*\btm-value\b[^"']*["'][^>]*>([\s\S]{0,200})/i);
+  if (tmValue) {
+    const price = parseAmount(tmValue[1]);
+    if (price) return price;
+  }
+  const iconTon = html.match(/icon-ton[\s\S]{0,120}?(\d[\d,\s]*(?:\.\d+)?)/i);
+  if (iconTon) {
+    const price = Number(iconTon[1].replace(/[,\s]/g, ''));
+    if (Number.isFinite(price) && price > 0) return price;
+  }
+  const plainText = decodeHtml(stripTags(html));
+  const explicitUnit = plainText.match(/(\d[\d,\s]*(?:\.\d+)?)\s*(?:TON|GRAM)\b/i);
+  return explicitUnit ? parseAmount(explicitUnit[1]) : null;
+}
+
+export interface FragmentPageListings {
+  items: ListingInput[];
+  linksFound: number;
+  firstError: string | null;
+}
+
+export function parseFragmentPage(html: string, requestedSlug = 'plushpepe'): FragmentPageListings {
+  const heading = decodeHtml(stripTags(html.match(/<h1\b[^>]*>([\s\S]*?)<\/h1>/i)?.[1] || ''))
+    .replace(/\s+/g, ' ').trim();
+  const anchorRegex = /<a\b([^>]*)>([\s\S]*?)<\/a>/gi;
+  const items: ListingInput[] = [];
+  let linksFound = 0;
+  let match: RegExpExecArray | null;
+  while ((match = anchorRegex.exec(html)) !== null) {
+    const href = match[1].match(/href=["'](https:\/\/fragment\.com)?\/gift\/([a-z0-9-]+)["']/i);
+    if (!href) continue;
+    linksFound++;
+    const giftSlug = href[2];
+    const numberSeparator = giftSlug.lastIndexOf('-');
+    if (numberSeparator <= 0) continue;
+    const giftNumber = Number(giftSlug.slice(numberSeparator + 1));
+    if (!Number.isSafeInteger(giftNumber) || giftNumber <= 0) continue;
+
+    const rowStart = html.lastIndexOf('<tr', match.index);
+    const previousRowEnd = html.lastIndexOf('</tr>', match.index);
+    const rowEnd = html.indexOf('</tr>', anchorRegex.lastIndex);
+    const rowHtml = rowStart > previousRowEnd && rowEnd >= 0
+      ? html.slice(rowStart, rowEnd + 5)
+      : html.slice(Math.max(0, match.index - 250), Math.min(html.length, anchorRegex.lastIndex + 500));
+    const price = priceFromHtml(match[2]) || priceFromHtml(rowHtml);
+    if (!price || items.length >= 40) continue;
+
+    const collectionSlug = giftSlug.slice(0, numberSeparator);
+    const collection = collectionTitle(collectionSlug || requestedSlug, heading);
+    const image = (match[2].match(/<img\b[^>]*src=["']([^"']+)["']/i)?.[1] || '');
+    items.push({
+      id: `fragment-${giftSlug}`,
+      market: 'fragment',
+      collection,
+      gift_number: giftNumber,
+      model: 'Fragment Lot',
+      backdrop: '—',
+      pattern: '—',
+      price_gram: price,
+      image_url: image,
+      buy_url: `https://fragment.com/gift/${giftSlug}`,
+      tg_url: buildTgNftUrl(collection, giftNumber),
+      listed_at: Math.floor(Date.now() / 1000),
+    });
+  }
+
+  const collectionFloors = new Map<string, number>();
+  for (const item of items) {
+    const key = item.collection.toLowerCase();
+    collectionFloors.set(key, Math.min(collectionFloors.get(key) ?? Infinity, item.price_gram));
+  }
+  for (const item of items) {
+    const floor = collectionFloors.get(item.collection.toLowerCase())!;
+    item.collection_floor = floor;
+    item.model_floor = floor;
+  }
+  return {
+    items,
+    linksFound,
+    firstError: linksFound === 0 ? 'No supported Fragment gift links found' : items.length === 0 ? 'No valid lots with prices found' : null,
+  };
+}
+
+export async function fetchFragmentPage(url: string): Promise<{ response: Response; html: string }> {
+  const response = await fetch(url, {
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (compatible; NotiGiftBot/1.0)',
+      Accept: 'text/html',
+    },
+  });
+  return { response, html: await response.text() };
+}
+
 export async function fetchFragmentListings(env: Env): Promise<ScrapeResult> {
-  const slugs = (env.FRAGMENT_COLLECTIONS || '')
+  const configuredSlugs = (env.FRAGMENT_COLLECTIONS || '')
     .split(',')
     .map((slug) => slug.trim().toLowerCase())
     .filter(Boolean)
     .slice(0, 6);
-  const urls = slugs.length
-    ? slugs.map((slug) => `https://fragment.com/gifts/${encodeURIComponent(slug)}?sort=listed&filter=sale`)
-    : ['https://fragment.com/gifts?sort=listed&filter=sale'];
+  let slugs = configuredSlugs;
+  if (slugs.length === 0) {
+    const popularSlugs = POPULAR_COLLECTIONS.map(({ slug }) => slug);
+    slugs = Array.from({ length: 6 }, (_, index) => popularSlugs[(fragmentRotation + index) % popularSlugs.length]);
+    fragmentRotation = (fragmentRotation + slugs.length) % popularSlugs.length;
+  }
+  const urls = slugs.map((slug) => `https://fragment.com/gifts/${encodeURIComponent(slug)}?filter=sale&sort=listed`);
   const items: ListingInput[] = [];
   const errors: string[] = [];
 
   for (const url of urls) {
     try {
-      const response = await fetch(url, {
-        headers: {
-          'User-Agent': 'Mozilla/5.0 (compatible; NotiGiftBot/1.0)',
-          Accept: 'text/html',
-        },
-      });
+      const { response, html } = await fetchFragmentPage(url);
       if (!response.ok) {
         errors.push(`${url}: HTTP ${response.status}`);
-        continue;
       }
-      const html = await response.text();
-      const rowRegex = /<a\b[^>]*href="\/gift\/([a-z0-9-]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-      let match: RegExpExecArray | null;
-      while ((match = rowRegex.exec(html)) !== null && items.length < 40) {
-        const slugFull = match[1];
-        const split = slugFull.lastIndexOf('-');
-        if (split <= 0) continue;
-        const collectionSlug = slugFull.slice(0, split);
-        const giftNumber = Number(slugFull.slice(split + 1));
-        if (!Number.isSafeInteger(giftNumber) || giftNumber <= 0) continue;
-
-        const body = match[2];
-        const text = stripTags(body);
-        const priceMatch = body.match(/icon-ton[^>]*>[\s]*([\d,]+(?:\.\d+)?)/i)
-          || text.match(/([\d,]+(?:\.\d+)?)\s*(?:TON|GRAM)/i);
-        if (!priceMatch) continue;
-        const price = Number(priceMatch[1].replace(/,/g, ''));
-        if (!Number.isFinite(price) || price <= 0) continue;
-
-        const image = body.match(/<img[^>]+src="([^"]+)"/i)?.[1] || '';
-        const title = body.match(/table-cell-value[^>]*>([^<]+)/i)?.[1]?.trim();
-        const collection = title?.replace(/\s#\d+.*$/, '').trim() || collectionSlug;
-        items.push({
-          id: `fragment-${collectionSlug}-${giftNumber}`,
-          market: 'fragment',
-          collection,
-          gift_number: giftNumber,
-          model: 'Fragment Lot',
-          backdrop: '—',
-          pattern: '—',
-          price_gram: price,
-          image_url: image,
-          buy_url: `https://fragment.com/gift/${slugFull}`,
-          tg_url: buildTgNftUrl(collection, giftNumber),
-          listed_at: Math.floor(Date.now() / 1000),
-        });
-      }
+      const parsed = parseFragmentPage(html, new URL(url).pathname.split('/').pop() || '');
+      items.push(...parsed.items.slice(0, Math.max(0, 40 - items.length)));
+      if (parsed.firstError) errors.push(`${url}: ${parsed.firstError}`);
+      if (items.length >= 40) break;
     } catch (error) {
       errors.push(`${url}: ${error instanceof Error ? error.message : String(error)}`);
     }
