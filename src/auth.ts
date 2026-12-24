@@ -45,6 +45,7 @@ function toHex(buffer: ArrayBuffer): string {
 }
 
 export async function verifyInitData(initData: string, botToken: string): Promise<TgUser | null> {
+  botToken = botToken.trim();
   if (!initData || !botToken) return null;
 
   const params = new URLSearchParams(initData);

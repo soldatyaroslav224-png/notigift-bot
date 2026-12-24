@@ -174,7 +174,7 @@ async function handleIngest(request: Request, env: Env): Promise<Response> {
 
 async function authenticate(request: Request, env: Env): Promise<TgUser | null> {
   const initData = request.headers.get('X-Telegram-Init-Data') || '';
-  const user = await verifyInitData(initData, env.BOT_TOKEN);
+  const user = await verifyInitData(initData, env.BOT_TOKEN.trim());
   return user && isUserAllowed(env, user.id) ? user : null;
 }
 
@@ -187,11 +187,43 @@ export default {
 
     if (path === '/' || path === '/api/health') {
       const status = await env.DB.prepare('SELECT * FROM market_status').all();
-      return json({ ok: true, service: 'notigift-bot', markets: status.results || [] });
+      const listings = await env.DB.prepare('SELECT COUNT(*) AS total FROM listings').first<{ total: number }>();
+      return json({
+        ok: true, service: 'notigift-bot', markets: status.results || [], listings_total: listings?.total ?? 0,
+      });
+    }
+    if (path === '/api/bot-check' && request.method === 'GET') {
+      const diagnostics = {
+        ok: false,
+        bot_username: null as string | null,
+        bot_id: null as number | null,
+        webapp_url: env.WEBAPP_URL,
+        allowed_user_ids: getAllowedUserIds(env),
+        telegram_error: null as string | null,
+      };
+      try {
+        const response = await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN.trim()}/getMe`);
+        const result = await response.json() as {
+          ok?: boolean;
+          result?: { username?: string; id?: number };
+          description?: string;
+        };
+        diagnostics.ok = response.ok && result.ok === true;
+        diagnostics.bot_username = result.result?.username ?? null;
+        diagnostics.bot_id = result.result?.id ?? null;
+        diagnostics.telegram_error = diagnostics.ok
+          ? null
+          : result.description || `Telegram API HTTP ${response.status}`;
+      } catch (error) {
+        diagnostics.telegram_error = error instanceof Error ? error.message : String(error);
+      }
+      return json(diagnostics);
     }
     if (path === '/webhook' && request.method === 'POST') {
       const update = await request.json();
-      ctx.waitUntil(handleBotUpdate(env, update));
+      const botEnv = { ...env, BOT_TOKEN: env.BOT_TOKEN.trim() };
+      ctx.waitUntil(handleBotUpdate(botEnv, update)
+        .catch((err) => console.error('handleBotUpdate error:', err?.stack || err)));
       return new Response('OK');
     }
 
