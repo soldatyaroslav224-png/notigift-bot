@@ -110,8 +110,8 @@ function renderFeed(items) {
     const secondary = [];
     if (state.card.usdt) secondary.push(`$${fmt(item.price_gram * state.rates.gram_to_usd)}`);
     if (state.card.stars) secondary.push(`${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} ⭐️`);
-    const image = typeof item.image_url === 'string' && item.image_url.startsWith('https://')
-      ? `<img src="${escapeHtml(item.image_url)}" alt="">`
+    const image = item.collection
+      ? `<img src="${escapeHtml(giftPhoto(item))}" alt="" loading="lazy">`
       : '🎁';
     const verdict = item.verdict;
     const verdictTitle = verdict?.kind === 'okup'
@@ -200,7 +200,14 @@ function loadCatalog() {
 }
 function updateFilterPreview(field) {
   const selected = state.filterSelections[field];
-  document.getElementById(pickerFields[field].preview).textContent = selected.length ? selected.join(', ') : 'Любая';
+  const target = document.getElementById(pickerFields[field].preview);
+  target.innerHTML = selected.length ? selected.slice(0, 6).map((name) => {
+    const meta = VMETA[field]?.[name];
+    const picture = field === 'collections' ? collectionImg(name)
+      : meta?.bg ? `<i style="background:radial-gradient(circle,${meta.bg[0]},${meta.bg[1]})"></i>`
+        : meta?.img ? `<img class="${field}" src="${escapeHtml(meta.img)}" alt="">` : '';
+    return `<span class="chosen">${picture}${escapeHtml(name)}</span>`;
+  }).join('') + (selected.length > 6 ? ` +${selected.length - 6}` : '') : 'Любая';
 }
 function renderPickerOptions() {
   const field = state.activePicker;
@@ -314,7 +321,7 @@ async function loadFilters() {
         return Array.isArray(values) && values.length ? values.join(', ') : 'Любая';
       } catch { return 'Любая'; }
     };
-    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM<br>Режим: ${filter.min_below_floor_pct === -999 ? 'только окуп по продажам за 7 дней' : filter.min_below_floor_pct > 0 ? `ниже флора от ${fmt(filter.min_below_floor_pct)}%` : filter.min_below_floor_pct < 0 ? `наценка до ${fmt(-filter.min_below_floor_pct)}%` : 'все лоты'}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
+    box.innerHTML = items.map((filter) => `<div class="card filter-row"><div><div class="filter-pics">${selectedList(filter.collections_json).split(', ').filter((n) => n && !/^люб/i.test(n) && n !== '—').slice(0, 4).map(collectionImg).join('')}</div><b>${escapeHtml(filter.name)}</b> ${filter.enabled ? '🟢' : '⚪️'}<div class="subtext">Коллекции: ${escapeHtml(selectedList(filter.collections_json))}<br>Модели: ${escapeHtml(selectedList(filter.models_json))}<br>Фоны: ${escapeHtml(selectedList(filter.backdrops_json))}<br>Узоры: ${escapeHtml(selectedList(filter.patterns_json))}<br>Цена: ${filter.min_price == null ? 'от любой' : `от ${fmt(filter.min_price)}`} — ${filter.max_price == null ? 'до любой' : `до ${fmt(filter.max_price)}`} GRAM<br>Режим: ${filter.min_below_floor_pct === -999 ? 'только окуп по продажам за 7 дней' : filter.min_below_floor_pct > 0 ? `ниже флора от ${fmt(filter.min_below_floor_pct)}%` : filter.min_below_floor_pct < 0 ? `наценка до ${fmt(-filter.min_below_floor_pct)}%` : 'все лоты'}</div></div><button class="button" data-toggle="${filter.id}" data-enabled="${filter.enabled ? '0' : '1'}">${filter.enabled ? 'Пауза' : 'Включить'}</button><button class="button" data-delete="${filter.id}" aria-label="Удалить">🗑</button></div>`).join('');
     box.querySelectorAll('[data-delete]').forEach((button) => button.addEventListener('click', async () => {
       try { await apiFetch(`/api/filters/${button.dataset.delete}`, { method: 'DELETE' }); await loadFilters(); }
       catch (error) { alert(error.message); }
@@ -356,7 +363,7 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
     const verdict = data.verdict
       ? `<div class="verdict-strip ${data.verdict.kind === 'okup' ? 'good' : 'neutral'}"><b>${escapeHtml(data.verdict.kind === 'okup' ? `ОКУП +${fmt(data.verdict.profitPct, 0)}%` : 'Не окуп / не проверен')}</b><span>${escapeHtml(data.verdict.text)}</span></div>`
       : '<div class="verdict-strip neutral"><b>Окуп не проверен</b><span>Цена покупки подарка не указана.</span></div>';
-    output.innerHTML = `<div class="card valuation">${g.image_url ? `<img src="${escapeHtml(g.image_url)}" alt="">` : ''}
+    output.innerHTML = `<div class="card valuation"><img src="${escapeHtml(giftPhoto(g))}" alt="">
       <b>${escapeHtml(g.collection)} #${escapeHtml(g.gift_number)}</b>
       <strong>${estimate ? `${fmt(estimate)} GRAM` : 'Пока нет лотов этой модели'}</strong>${conversion}
       ${row('Модель', g.model, g.model_rarity)}${row('Фон', g.backdrop, g.backdrop_rarity)}${row('Узор', g.pattern, g.pattern_rarity)}
@@ -375,7 +382,7 @@ async function loadProfile() {
     document.getElementById('statMarkets').textContent = data.stats?.markets ?? 4;
     const finds = data.recent_finds || [];
     document.getElementById('recentFinds').innerHTML = finds.length
-      ? finds.map((item) => `<a class="card find" href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener">${/^https:/.test(item.image_url) ? `<img src="${escapeHtml(item.image_url)}" alt="">` : '🎁'}<b>${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)}</b><span>${fmt(item.price_gram)} GRAM · ${escapeHtml(labels[item.market] || item.market)}</span></a>`).join('')
+      ? finds.map((item) => `<a class="card find" href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener"><img src="${escapeHtml(giftPhoto(item))}" alt="" loading="lazy"><b>${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)}</b><span>${fmt(item.price_gram)} GRAM · ${escapeHtml(labels[item.market] || item.market)}</span></a>`).join('')
       : 'Пока нет отправленных алертов.';
   } catch (error) { document.getElementById('recentFinds').textContent = error.message; }
 }

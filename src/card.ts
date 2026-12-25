@@ -95,6 +95,10 @@ export async function sendListingCard(
     v.text = `${head}\n📐 Средняя по площадкам: ${fair.price.toFixed(1)} GRAM (${fair.markets.map(([m, p]) => `${m} ${p}`).join(' · ')})`
       + `${fair.backdropK > 1.1 ? ` · фон ×${fair.backdropK.toFixed(1)}` : ''}\n<i>По ценам продавцов, не по продажам</i>`;
   }
+  if (v.kind === 'unknown' && listing.collection_floor > 0) {
+    const diff = ((listing.price_gram - listing.collection_floor) / listing.collection_floor) * 100;
+    v.text = `⚠️ Лотов этой модели пока нет. К самому дешёвому в коллекции: ${diff >= 0 ? '+' : ''}${diff.toFixed(0)}%`;
+  }
   const caption = buildCaption(listing, v, env, filterName);
   const photo = listing.image_url && /^https:\/\//.test(listing.image_url)
     ? listing.image_url : giftImageUrl(listing.collection, listing.gift_number);

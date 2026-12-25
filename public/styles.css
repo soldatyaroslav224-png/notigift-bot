@@ -68,3 +68,9 @@ button,.pill,.find { transition: transform .15s ease, opacity .2s ease; } button
 .vdone { border:0; border-radius:16px; padding:15px; font-weight:700; background:linear-gradient(135deg,#f4f4f5,#a1a1aa); color:#0a0a0b; }
 #vhero { display:block; width:150px; height:150px; margin:0 auto 12px; border-radius:24px; object-fit:cover; }
 #vhero[hidden] { display:none; }
+
+.chosen { display:inline-flex; align-items:center; gap:6px; margin:2px 8px 2px 0; }
+.chosen img,.chosen i { width:28px; height:28px; border-radius:8px; object-fit:contain; background:#1e1e21; }
+.chosen img.patterns { filter:brightness(0) invert(.88); }
+.filter-pics { display:flex; gap:6px; margin-bottom:6px; }
+.filter-pics img { width:44px; height:44px; border-radius:12px; background:#1e1e21; object-fit:contain; }
