@@ -3,7 +3,7 @@
 export interface FragmentFetch { ok: boolean; status: number; html: string; error: string | null }
 
 export async function fetchFragmentCollection(slug: string): Promise<FragmentFetch> {
-  const url = `https://fragment.com/gifts/${encodeURIComponent(slug)}`;
+  const url = `https://fragment.com/gifts/${encodeURIComponent(slug)}?filter=sale&sort=listed`;
   try {
     const res = await fetch(url, {
       headers: {

@@ -165,6 +165,23 @@ export default {
     const user = await authenticate(request, env);
     if (!user) return json({ error: 'Forbidden' }, 403);
 
+    if (path === '/api/gifts' && request.method === 'GET') {
+      const kind = url.searchParams.get('kind') || '';
+      const route = ['models', 'backdrops', 'symbols'].includes(kind)
+        ? `${kind}/${encodeURIComponent(url.searchParams.get('gift') || '')}?sorted` : 'gifts';
+      const res = await fetch(`https://api.changes.tg/${route}`, { cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit);
+      return json(res.ok ? await res.json() : []);
+    }
+    if (path === '/api/floors' && request.method === 'GET') {
+      const columns: Record<string, string> = { collections: 'collection', models: 'model', backdrops: 'backdrop', patterns: 'pattern' };
+      const column = columns[url.searchParams.get('field') || ''] || 'collection';
+      const collection = url.searchParams.get('collection') || '';
+      const rows = await env.DB.prepare(
+        `SELECT ${column} AS name, MIN(price_gram) AS price FROM listings
+         WHERE listed_at > unixepoch() - 86400 AND (?1 = '' OR collection = ?1) GROUP BY ${column}`,
+      ).bind(collection).all<{ name: string; price: number }>();
+      return json(Object.fromEntries(rows.results.map((r) => [r.name, r.price])));
+    }
     if (path === '/api/catalog' && request.method === 'GET') {
       const gift = url.searchParams.get('collection');
       if (gift) {

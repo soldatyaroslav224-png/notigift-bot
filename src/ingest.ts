@@ -8,7 +8,7 @@ import { marketFloors } from './floors';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 import { evaluate } from './profit';
 
-const MAX_ALERTS = 15;
+const MAX_ALERTS = 10;
 const COLS = ['id', 'market', 'collection', 'gift_number', 'model', 'model_rarity', 'backdrop', 'backdrop_rarity',
   'pattern', 'pattern_rarity', 'price_gram', 'model_floor', 'collection_floor', 'is_monochrome',
   'image_url', 'buy_url', 'tg_url', 'listed_at'];
@@ -61,6 +61,12 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     }
   }
 
+  const site = String(env.WEBAPP_URL || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
+  const mono: Record<string, Record<string, string[]>> = await fetch(`https://${site}/monochrome.json`,
+    { cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit)
+    .then((r) => r.json() as Promise<Record<string, Record<string, string[]>>>).catch(() => ({}));
+  for (const i of items) i.is_monochrome = Boolean(mono[i.collection]?.[i.model]?.includes(i.backdrop));
+
   // сначала новые лоты, чтобы им точно достался настоящий флор
   const real = await marketFloors(env, [...items].sort((a, b) => Number(seen.has(a.id!)) - Number(seen.has(b.id!))));
 
@@ -88,7 +94,7 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
      ON CONFLICT(id) DO UPDATE SET model=excluded.model, model_rarity=excluded.model_rarity,
        backdrop=excluded.backdrop, backdrop_rarity=excluded.backdrop_rarity, pattern=excluded.pattern,
        pattern_rarity=excluded.pattern_rarity, image_url=excluded.image_url, price_gram=excluded.price_gram, model_floor=excluded.model_floor,
-       collection_floor=excluded.collection_floor, buy_url=excluded.buy_url`,
+       collection_floor=excluded.collection_floor, buy_url=excluded.buy_url, is_monochrome=excluded.is_monochrome`,
   ).bind(data).run();
 
   const filters = (await env.DB.prepare('SELECT * FROM filters WHERE enabled = 1').all<FilterRow>()).results;

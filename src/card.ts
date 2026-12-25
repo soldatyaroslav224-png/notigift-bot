@@ -1,5 +1,7 @@
 import type { Env } from './auth';
 import { evaluate, type Verdict } from './profit';
+import { fairPrice } from './fair';
+import { feeFor } from './fees';
 import { giftImageUrl, sendCard } from './notify';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 
@@ -84,6 +86,15 @@ export async function sendListingCard(
   const sales = await salesLast7d(env, listing.collection, listing.model);
   const floor = listing.model_floor || null;
   const v = evaluate(listing.price_gram, listing.market, sales, floor, env as any);
+  const fair = await fairPrice(env, listing);
+  if (fair && v.target === null) {
+    const profit = fair.price * (1 - feeFor(listing.market, env as any)) - listing.price_gram;
+    const diff = ((listing.price_gram - fair.price) / fair.price) * 100;
+    const head = profit / listing.price_gram >= 0.03 ? `🟢 <b>ВЫГОДНО: +${profit.toFixed(1)} GRAM расчётно</b>`
+      : diff > 1 ? `🔴 <b>ПЕРЕПЛАТА ${diff.toFixed(0)}%</b>` : '🟡 <b>ОКОЛО СРЕДНЕЙ</b>';
+    v.text = `${head}\n📐 Средняя по площадкам: ${fair.price.toFixed(1)} GRAM (${fair.markets.map(([m, p]) => `${m} ${p}`).join(' · ')})`
+      + `${fair.backdropK > 1.1 ? ` · фон ×${fair.backdropK.toFixed(1)}` : ''}\n<i>По ценам продавцов, не по продажам</i>`;
+  }
   const caption = buildCaption(listing, v, env, filterName);
   const photo = listing.image_url && /^https:\/\//.test(listing.image_url)
     ? listing.image_url : giftImageUrl(listing.collection, listing.gift_number);

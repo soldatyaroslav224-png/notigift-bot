@@ -1,0 +1,21 @@
+// Средняя цена: самый дешёвый лот этой модели на каждой площадке за 24 часа, затем среднее.
+// Это цены продавцов, а не продажи.
+import type { Env } from './auth';
+import { median } from './profit';
+
+export async function fairPrice(env: Env, item: { id?: string; collection: string; model: string; backdrop: string }) {
+  const rows = (await env.DB.prepare(
+    `SELECT id, market, model, backdrop, price_gram FROM listings
+     WHERE collection = ? AND listed_at > unixepoch() - 86400 ORDER BY listed_at DESC LIMIT 1000`,
+  ).bind(item.collection).all<any>()).results.filter((r) => r.id !== item.id);
+  const floors = new Map<string, number>();
+  for (const r of rows) {
+    if (r.model === item.model) floors.set(r.market, Math.min(floors.get(r.market) ?? Infinity, r.price_gram));
+  }
+  if (floors.size < 2) return null; // с одной площадки «средней» нет
+  const base = [...floors.values()].reduce((a, b) => a + b, 0) / floors.size;
+  // надбавка за фон: во сколько раз лоты с этим фоном дороже обычных (нужно от 5 лотов)
+  const same = rows.filter((r) => r.backdrop === item.backdrop).map((r) => r.price_gram);
+  const k = same.length >= 5 ? Math.min(3, Math.max(1, median(same) / median(rows.map((r) => r.price_gram)))) : 1;
+  return { price: base * k, base, backdropK: k, markets: [...floors] };
+}

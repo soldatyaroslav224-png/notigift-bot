@@ -54,3 +54,17 @@ button,.pill,.find { transition: transform .15s ease, opacity .2s ease; } button
 .market-prices { width:100%; border-collapse:collapse; font-size:11px; }
 .market-prices th,.market-prices td { padding:7px 4px; border-bottom:1px solid var(--border); text-align:left; }
 .market-prices th { color:var(--muted); font-weight:500; }
+
+/* выбор с картинками */
+.vpick { position:fixed; inset:0; z-index:100; display:flex; flex-direction:column; gap:10px; padding:calc(12px + env(safe-area-inset-top)) 12px calc(12px + env(safe-area-inset-bottom)); background:#0a0a0b; animation:rise .25s ease; }
+.vhead { display:flex; align-items:center; justify-content:space-between; font-size:18px; }
+.vhead button { border:0; border-radius:12px; padding:10px 14px; background:#1e1e21; color:var(--text); }
+.vgrid { flex:1; overflow-y:auto; display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; align-content:start; }
+.vtile { display:flex; flex-direction:column; align-items:center; gap:4px; padding:7px; border:2px solid #222226; border-radius:16px; background:#151517; color:var(--text); }
+.vtile.on { border-color:#e4e4e7; background:#222226; }
+.vtile b { font-size:13px; text-align:center; } .vtile small { opacity:.7; } .vtile i { font-style:normal; color:#7dd3fc; font-weight:700; }
+.vpic { width:100%; aspect-ratio:1; border-radius:12px; background:#1e1e21; display:grid; place-items:center; overflow:hidden; }
+.vpic img { width:100%; height:100%; object-fit:contain; } .vpic.patterns img { width:60%; height:60%; filter:brightness(0) invert(.88); }
+.vdone { border:0; border-radius:16px; padding:15px; font-weight:700; background:linear-gradient(135deg,#f4f4f5,#a1a1aa); color:#0a0a0b; }
+#vhero { display:block; width:150px; height:150px; margin:0 auto 12px; border-radius:24px; object-fit:cover; }
+#vhero[hidden] { display:none; }

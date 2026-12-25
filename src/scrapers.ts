@@ -144,8 +144,7 @@ export async function fetchFragmentListings(env: Env): Promise<ScrapeResult> {
   let slugs = configuredSlugs;
   if (slugs.length === 0) {
     const popular = POPULAR_COLLECTIONS.map(({ slug }) => slug);
-    const start = Math.floor(Date.now() / 60_000) * 3;
-    slugs = Array.from({ length: 3 }, (_, i) => popular[(start + i) % popular.length]);
+    slugs = [popular[Math.floor(Date.now() / 60_000) % popular.length]];
   }
   const items: ListingInput[] = [];
   const errors: string[] = [];
@@ -298,7 +297,8 @@ export async function syncAllMarkets(
       `INSERT INTO market_status (market, ok, last_sync, last_count, last_error)
        VALUES (?, ?, ?, ?, ?)
        ON CONFLICT(market) DO UPDATE SET ok = excluded.ok, last_sync = excluded.last_sync,
-         last_count = excluded.last_count, last_error = excluded.last_error`,
+         last_count = excluded.last_count, last_error = excluded.last_error
+       WHERE excluded.ok = 1 OR market_status.ok = 0 OR market_status.last_sync < excluded.last_sync - 600`,
     ).bind(result.market, result.ok ? 1 : 0, now, result.items.length, result.error || '').run();
   }
   return { results, allItems: results.flatMap((result) => result.items) };
