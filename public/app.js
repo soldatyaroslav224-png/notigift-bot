@@ -105,7 +105,7 @@ function renderFeed(items) {
     const diff = base > 0
       ? ((item.price_gram - base) / base) * 100
       : null;
-    const pct = diff === null ? '' : `${Math.round(Math.abs(diff))}% ${diff <= -1 ? 'ниже' : diff >= 1 ? 'выше' : 'на'} флора`;
+    const pct = diff === null ? '' : item.price_gram >= base * 2 ? `в ${fmt(item.price_gram / base, 2)} раза дороже` : `${Math.round(Math.abs(diff))}% ${diff <= -1 ? 'ниже' : diff >= 1 ? 'выше' : 'на'} флора`;
     const barClass = diff === null ? '' : diff <= -1 ? 'good' : diff >= 35 ? 'high' : diff >= 1 ? 'warn' : '';
     const secondary = [];
     if (state.card.usdt) secondary.push(`$${fmt(item.price_gram * state.rates.gram_to_usd)}`);
@@ -131,7 +131,7 @@ function renderFeed(items) {
         <div class="listing-age">${age}</div>
         <div class="gift-traits">${escapeHtml(item.model)} · ${escapeHtml(item.backdrop)} · ${escapeHtml(item.pattern)}</div>
         <div class="gift-price-row"><div><div class="price-main">${localStorage.getItem('unit') === 'stars' ? `${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} <span class="price-unit">⭐️</span>` : `${fmt(item.price_gram)} <span class="price-unit">GRAM</span>`}</div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
-      </div></div>${floor}<div class="verdict-strip ${verdictClass}"><b>${verdictTitle}</b><span>${escapeHtml(verdict?.text || 'Окуп не проверен: нет данных по продажам')}</span></div></article>`;
+      </div></div>${floor}${verdict?.kind === 'okup' ? `<div class="verdict-strip good"><b>${verdictTitle}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}</article>`;
   }).join('');
 }
 document.getElementById('feedList').addEventListener('click', (event) => {

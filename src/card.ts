@@ -64,17 +64,26 @@ export function buildCaption(
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const usd = (listing.price_gram * r.usd).toFixed(2);
   const stars = Math.round(listing.price_gram * r.stars).toLocaleString('ru-RU');
-  const floor = listing.model_floor ? `Флор модели: ${listing.model_floor.toFixed(2)} GRAM` : listing.collection_floor ? `Флор коллекции: ${listing.collection_floor.toFixed(2)} GRAM` : 'Флор: нет данных';
+  const floor = listing.model_floor ? `Флор модели: ${listing.model_floor.toFixed(2)} GRAM` : listing.collection_floor ? `Флор коллекции: ${listing.collection_floor.toFixed(2)} GRAM` : '';
   const lines = [
     `<b>${esc(listing.collection)} #${listing.gift_number}</b> · ${esc(listing.market)}`,
     v.text,
     '',
     `💰 <b>${listing.price_gram.toFixed(2)} GRAM</b> · ≈$${usd} · ⭐ ${stars}`,
-    `📊 ${floor}`,
+    floor ? `📊 ${floor}` : '',
     `🧬 ${esc(listing.model)} ${listing.model_rarity}% · 🎨 ${esc(listing.backdrop)} ${listing.backdrop_rarity}% · 🌀 ${esc(listing.pattern)} ${listing.pattern_rarity}%`,
     `🎯 Фильтр: ${esc(filterName)}`,
   ];
   return lines.join('\n');
+}
+
+// «в 2.36 раза дороже» вместо «на 136%»
+export function relation(price: number, base: number): string {
+  const k = price / base;
+  if (k >= 2) return `в ${k.toFixed(2)} раза дороже`;
+  if (k > 1.01) return `дороже на ${((k - 1) * 100).toFixed(0)}%`;
+  if (k < 0.99) return `дешевле на ${((1 - k) * 100).toFixed(0)}%`;
+  return 'по средней цене';
 }
 
 export async function sendListingCard(
@@ -91,13 +100,17 @@ export async function sendListingCard(
     const profit = fair.price * (1 - feeFor(listing.market, env as any)) - listing.price_gram;
     const diff = ((listing.price_gram - fair.price) / fair.price) * 100;
     const head = profit / listing.price_gram >= 0.03 ? `🟢 <b>ВЫГОДНО: +${profit.toFixed(1)} GRAM расчётно</b>`
-      : diff > 1 ? `🔴 <b>ПЕРЕПЛАТА ${diff.toFixed(0)}%</b>` : '🟡 <b>ОКОЛО СРЕДНЕЙ</b>';
-    v.text = `${head}\n📐 Средняя по площадкам: ${fair.price.toFixed(1)} GRAM (${fair.markets.map(([m, p]) => `${m} ${p}`).join(' · ')})`
+      : diff > 1 ? `🔴 <b>${relation(listing.price_gram, fair.price).toUpperCase()}</b>` : '🟡 <b>ОКОЛО СРЕДНЕЙ</b>';
+    v.text = `${head}\n📐 Средняя по ${fair.markets.length} площ.: ${fair.price.toFixed(1)} GRAM (${fair.markets.map(([m, p]) => `${m} ${p}`).join(' · ')})`
       + `${fair.backdropK > 1.1 ? ` · фон ×${fair.backdropK.toFixed(1)}` : ''}\n<i>По ценам продавцов, не по продажам</i>`;
   }
   if (v.kind === 'unknown' && listing.collection_floor > 0) {
     const diff = ((listing.price_gram - listing.collection_floor) / listing.collection_floor) * 100;
     v.text = `⚠️ Лотов этой модели пока нет. К самому дешёвому в коллекции: ${diff >= 0 ? '+' : ''}${diff.toFixed(0)}%`;
+  }
+  if (v.target === null && !fair) {
+    const base = listing.model_floor || listing.collection_floor;
+    v.text = base ? `📊 К минимуму ${listing.model_floor ? 'модели' : 'коллекции'}: ${relation(listing.price_gram, base)}` : '';
   }
   const caption = buildCaption(listing, v, env, filterName);
   const photo = listing.image_url && /^https:\/\//.test(listing.image_url)

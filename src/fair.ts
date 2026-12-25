@@ -12,7 +12,11 @@ export async function fairPrice(env: Env, item: { id?: string; collection: strin
   for (const r of rows) {
     if (r.model === item.model) floors.set(r.market, Math.min(floors.get(r.market) ?? Infinity, r.price_gram));
   }
-  if (floors.size < 2) return null; // с одной площадки «средней» нет
+  // свежие цены, присланные парсером, важнее старых из базы
+  for (const [market, price] of Object.entries((item as any).floors || {})) {
+    if (Number(price) > 0) floors.set(market, Number(price));
+  }
+  if (!floors.size) return null;
   const base = [...floors.values()].reduce((a, b) => a + b, 0) / floors.size;
   // надбавка за фон: во сколько раз лоты с этим фоном дороже обычных (нужно от 5 лотов)
   const same = rows.filter((r) => r.backdrop === item.backdrop).map((r) => r.price_gram);

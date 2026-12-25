@@ -75,7 +75,9 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const floors: Record<string, number> = {};
     const offers = (real.get(`${i.collection}|${i.model}`) || []).filter((o) => o.id !== i.id);
     // без цен маркетов берём лоты из базы, но только если их хотя бы три
-    const source = offers.length ? offers.map((o) => ({ market: o.market, price_gram: o.price }))
+    const given = Object.entries((i as any).floors || {})
+      .map(([market, price]) => ({ market, price_gram: Number(price) })).filter((f) => f.price_gram > 0);
+    const source = given.length ? given : offers.length ? offers.map((o) => ({ market: o.market, price_gram: o.price }))
       : i.model !== 'Fragment Lot' && peers.length >= 3 ? peers : [];
     for (const p of source) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
     const values = Object.values(floors);

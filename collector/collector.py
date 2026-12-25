@@ -1,24 +1,59 @@
-"""Telegram Market + Portals + MRKT -> POST /api/ingest. Запуск на VPS или ПК:
-pip install telethon curl_cffi
-env: TG_API_ID TG_API_HASH TG_SESSION WORKER_URL INGEST_SECRET
-Первый запуск без TG_SESSION: войти в аккаунт и напечатать строку сессии.
-TG_SESSION = полный доступ к аккаунту: никому не показывать, не коммитить.
-"""
+"""Парсер NotiGift для ПК: Telegram Market, MRKT, Portals (лоты) + Tonnel (только цены).
+Запуск:  pip install telethon==1.46.0 curl_cffi tonnelmp==1.2   затем   python collector/collector.py
+При первом запуске спросит api_id, api_hash, INGEST_SECRET, телефон и код, и всё сохранит в collector/.env.
+collector/.env даёт полный доступ к вашему Telegram: никому не отправляйте и не коммитьте.
+Fragment по-прежнему собирает сам Worker."""
 import asyncio, os, time
+from pathlib import Path
 from urllib.parse import unquote
 from curl_cffi import requests
 from telethon import TelegramClient, functions, types, utils
 from telethon.sessions import StringSession
+from tonnelmp import getGifts
 
-API_ID, API_HASH = int(os.environ["TG_API_ID"]), os.environ["TG_API_HASH"]
+ENV = Path(__file__).with_name(".env")
+cfg = dict(l.split("=", 1) for l in ENV.read_text().splitlines() if "=" in l) if ENV.exists() else {}
 
 
-async def init_data(tg, bot, short):
+def ask(key, prompt, default=""):
+    if not cfg.get(key):
+        cfg[key] = input(f"{prompt}{f' [{default}]' if default else ''}: ").strip() or default
+    return cfg[key]
+
+
+def save():
+    ENV.write_text("".join(f"{k}={v}\n" for k, v in cfg.items()))
+
+
+tg = None
+auth, catalog, models, floor_cache, seen = {}, {}, {}, {}, set()
+cursor = 0
+
+
+def http(method, url, **kw):
+    r = requests.request(method, url, impersonate="chrome", timeout=20, **kw)
+    r.raise_for_status()
+    return r.json()
+
+
+async def init_data(bot, short):
     peer = await tg.get_input_entity(bot)
     view = await tg(functions.messages.RequestAppWebViewRequest(
         peer=peer, app=types.InputBotAppShortName(bot_id=utils.get_input_user(peer), short_name=short),
         platform="android"))
     return unquote(view.url.split("tgWebAppData=", 1)[1].split("&tgWebAppVersion", 1)[0])
+
+
+async def token(market):
+    """Токены MRKT и Portals берутся сами и обновляются раз в 30 минут."""
+    if market not in auth or time.time() - auth[market][1] > 1800:
+        if market == "portals":
+            value = "tma " + await init_data("portals", "market")
+        else:
+            data = await init_data("mrkt", "app")
+            value = (await asyncio.to_thread(http, "POST", "https://api.tgmrkt.io/api/v1/auth", json={"data": data}))["token"]
+        auth[market] = (value, time.time())
+    return {"Authorization": auth[market][0]}
 
 
 def lot(market, lot_id, name, num, model, backdrop, symbol, price, buy):
@@ -27,28 +62,32 @@ def lot(market, lot_id, name, num, model, backdrop, symbol, price, buy):
             "pattern": symbol[0], "pattern_rarity": symbol[1], "price_gram": round(price, 2), "buy_url": buy}
 
 
-async def portals(tg):
-    auth = "tma " + await init_data(tg, "portals", "market")
-    r = requests.get("https://portal-market.com/api/nfts/search?offset=0&limit=20&sort_by=listed_at+desc&status=listed",
-                     headers={"Authorization": auth}, impersonate="chrome", timeout=20)
-    r.raise_for_status()
+async def portals_search(query):
+    head = await token("portals")
+    url = "https://portal-market.com/api/nfts/search"
+    data = await asyncio.to_thread(http, "GET", url, params=query, headers=head)
+    return data["results"]
+
+
+async def portals():
     out = []
-    for g in r.json()["results"]:
+    for g in await portals_search({"offset": 0, "limit": 20, "sort_by": "listed_at desc", "status": "listed"}):
         a = {x["type"]: (x["value"], (x.get("rarity_per_mille") or 0) / 10) for x in g["attributes"]}
         out.append(lot("portals", g["id"], g["name"], g["external_collection_number"], a["model"], a["backdrop"],
                        a["symbol"], float(g["price"]), f"https://t.me/portals/market?startapp=gift_{g['id']}"))
     return out
 
 
-async def mrkt(tg):
-    token = requests.post("https://api.tgmrkt.io/api/v1/auth", json={"data": await init_data(tg, "mrkt", "app")},
-                          impersonate="chrome", timeout=20).json()["token"]
-    r = requests.post("https://api.tgmrkt.io/api/v1/feed", headers={"Authorization": token}, impersonate="chrome",
-                      json={"count": 20, "cursor": "", "type": ["listing"], "ordering": "Latest", "lowToHigh": False,
-                            "collectionNames": [], "modelNames": [], "backdropNames": []}, timeout=20)
-    r.raise_for_status()
+async def mrkt_post(path, body):
+    head = await token("mrkt")
+    base = {"count": 20, "cursor": "", "collectionNames": [], "modelNames": [], "backdropNames": [], "symbolNames": []}
+    return await asyncio.to_thread(http, "POST", f"https://api.tgmrkt.io/api/v1/{path}", json={**base, **body}, headers=head)
+
+
+async def mrkt():
     out = []
-    for e in r.json()["items"]:
+    data = await mrkt_post("feed", {"type": ["listing"], "ordering": "Latest", "lowToHigh": False})
+    for e in data["items"]:
         g = e["gift"]
         t = lambda k: (g[f"{k}Name"], (g.get(f"{k}RarityPerMille") or 0) / 10)
         out.append(lot("mrkt", g["id"], g.get("collectionTitle") or g["collectionName"], g["number"], t("model"),
@@ -57,52 +96,114 @@ async def mrkt(tg):
     return out
 
 
-catalog, cursor = [], 0
+def tg_price(gift):
+    ton = [a for a in gift.resell_amount or [] if isinstance(a, types.StarsTonAmount)]
+    stars = [a for a in gift.resell_amount or [] if isinstance(a, types.StarsAmount)]
+    return ton[0].amount / 1e9 if ton else stars[0].amount / 48.3 if stars else None
 
 
-async def telegram(tg):
-    global catalog, cursor
+async def resale(gift_id, **kw):
+    return await tg(functions.payments.GetResaleStarGiftsRequest(gift_id=gift_id, offset="", **kw))
+
+
+async def telegram():
+    global cursor
     if not catalog:
-        gifts = (await tg(functions.payments.GetStarGiftsRequest(hash=0))).gifts
-        catalog = [g for g in gifts if getattr(g, "availability_resale", 0)]
+        for g in (await tg(functions.payments.GetStarGiftsRequest(hash=0))).gifts:
+            if getattr(g, "availability_resale", 0) and getattr(g, "title", None):
+                catalog[g.title] = g.id
     out = []
-    for _ in range(min(5, len(catalog))):  # по 5 коллекций за круг, чтобы не ловить FloodWait
-        gift = catalog[cursor % len(catalog)]
+    for _ in range(min(5, len(catalog))):
+        gift_id = list(catalog.values())[cursor % len(catalog)]
         cursor += 1
-        res = await tg(functions.payments.GetResaleStarGiftsRequest(gift_id=gift.id, offset="", limit=5))
-        for g in res.gifts:
-            ton = [a for a in g.resell_amount or [] if isinstance(a, types.StarsTonAmount)]
-            stars = [a for a in g.resell_amount or [] if isinstance(a, types.StarsAmount)]
-            if not ton and not stars:
-                continue
-            price = ton[0].amount / 1e9 if ton else stars[0].amount / 48.3
+        for g in (await resale(gift_id, limit=5)).gifts:
             a = {type(x).__name__: (x.name, getattr(getattr(x, "rarity", None), "permille", 0) / 10)
                  for x in g.attributes if hasattr(x, "name")}
-            out.append(lot("telegram", g.slug, g.title, g.num, a["StarGiftAttributeModel"],
-                           a["StarGiftAttributeBackdrop"], a["StarGiftAttributePattern"], price,
-                           f"https://t.me/nft/{g.slug}"))
+            price = tg_price(g)
+            if price:
+                out.append(lot("telegram", g.slug, g.title, g.num, a["StarGiftAttributeModel"],
+                               a["StarGiftAttributeBackdrop"], a["StarGiftAttributePattern"], price,
+                               f"https://t.me/nft/{g.slug}"))
         await asyncio.sleep(1)
     return out
 
 
+async def floor_portals(name, model, num):
+    rows = await portals_search({"limit": 3, "sort_by": "price asc", "status": "listed",
+                                 "filter_by_collections": name, "filter_by_models": model})
+    return [float(g["price"]) for g in rows if int(g["external_collection_number"]) != num]
+
+
+async def floor_mrkt(name, model, num):
+    data = await mrkt_post("gifts/saling", {"count": 3, "collectionNames": [name], "modelNames": [model],
+                                            "ordering": "Price", "lowToHigh": True})
+    return [g["salePrice"] / 1e9 for g in data["gifts"] if g["number"] != num]
+
+
+async def floor_telegram(name, model, num):
+    gift_id = catalog.get(name)
+    if not gift_id:
+        return []
+    if gift_id not in models:
+        res = await resale(gift_id, limit=1, attributes_hash=0)
+        models[gift_id] = {a.name: a.document.id for a in res.attributes or []
+                           if isinstance(a, types.StarGiftAttributeModel)}
+    doc = models[gift_id].get(model)
+    if not doc:
+        return []
+    res = await resale(gift_id, limit=3, sort_by_price=True, attributes=[types.StarGiftAttributeIdModel(document_id=doc)])
+    return [p for g in res.gifts if g.num != num and (p := tg_price(g))]
+
+
+async def floor_tonnel(name, model, num):
+    rows = await asyncio.to_thread(getGifts, gift_name=name, model=model, sort="price_asc", limit=3)
+    return [float(g["price"]) for g in rows if g.get("gift_num") != num]
+
+
+async def floors(item):
+    key = (item["collection"], item["model"])
+    if key in floor_cache and time.time() - floor_cache[key][1] < 300:
+        return floor_cache[key][0]
+    result = {}
+    for market, source in (("portals", floor_portals), ("mrkt", floor_mrkt),
+                           ("telegram", floor_telegram), ("tonnel", floor_tonnel)):
+        try:
+            prices = await source(*key, item["gift_number"])
+            if prices:
+                result[market] = round(min(prices), 2)
+        except Exception as error:
+            print("  floor", market, type(error).__name__, str(error)[:120])
+    floor_cache[key] = (result, time.time())
+    return result
+
+
 async def main():
-    session = os.environ.get("TG_SESSION", "")
-    async with TelegramClient(StringSession(session), API_ID, API_HASH) as tg:
-        if not session:
-            print("TG_SESSION=" + tg.session.save())
-            return
-        url = os.environ["WORKER_URL"].rstrip("/") + "/api/ingest"
-        while True:
-            started = time.time()
-            for source in (telegram, portals, mrkt):
-                try:
-                    items = await source(tg)
-                    r = requests.post(url, json={"listings": items}, timeout=60,
-                                      headers={"X-Ingest-Secret": os.environ["INGEST_SECRET"]})
-                    print(source.__name__, len(items), r.status_code, r.text[:200], flush=True)
-                except Exception as error:
-                    print(source.__name__, "ERROR", type(error).__name__, str(error)[:200], flush=True)
-            await asyncio.sleep(max(5, 30 - (time.time() - started)))
+    global tg
+    api_id = ask("TG_API_ID", "api_id с my.telegram.org")
+    api_hash = ask("TG_API_HASH", "api_hash")
+    secret = ask("INGEST_SECRET", "INGEST_SECRET (тот же, что в Cloudflare)")
+    url = ask("WORKER_URL", "Адрес Worker", "https://notigift-bot.xdezzzka.workers.dev").rstrip("/")
+    tg = TelegramClient(StringSession(cfg.get("TG_SESSION", "")), int(api_id), api_hash)
+    await tg.start()
+    cfg["TG_SESSION"] = tg.session.save()
+    save()
+    while True:
+        started, budget = time.time(), 15
+        for source in (telegram, portals, mrkt):
+            try:
+                fresh = [x for x in await source() if x["id"] not in seen][:budget]
+                budget -= len(fresh)
+                for item in fresh:
+                    item["floors"] = await floors(item)
+                if fresh:
+                    r = await asyncio.to_thread(requests.post, f"{url}/api/ingest", json={"listings": fresh},
+                                                headers={"X-Ingest-Secret": secret}, timeout=60)
+                    r.raise_for_status()
+                    seen.update(x["id"] for x in fresh)
+                print(source.__name__, "новых:", len(fresh), flush=True)
+            except Exception as error:
+                print(source.__name__, "ОШИБКА", type(error).__name__, str(error)[:200], flush=True)
+        await asyncio.sleep(max(5, 30 - (time.time() - started)))
 
 
 asyncio.run(main())
