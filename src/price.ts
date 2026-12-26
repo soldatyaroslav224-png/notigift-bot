@@ -1,5 +1,6 @@
 // Цена только по активным лотам. Если точного совпадения нет, условия убираются по одному.
 import type { Env } from './auth';
+import { fragmentLots } from './fragfloor';
 
 type Item = { collection: string; model: string; backdrop: string; pattern: string };
 type Filter = { model?: string; backdrop?: string; pattern?: string };
@@ -47,6 +48,7 @@ export async function quote(env: Env, item: Item) {
     for (const [market, source] of [['mrkt', mrkt], ['portals', portals]] as const) {
       try { (await source(env, item.collection, f)).forEach((p) => add(market, p)); } catch (error) { console.error(market, String(error)); }
     }
+    try { (await fragmentLots(item.collection, f)).forEach((l) => add('fragment', l.price)); } catch (error) { console.error('fragment', String(error)); }
     // лоты из ленты за последний час (Telegram, Fragment и то, что прислал коллектор)
     const rows = (await env.DB.prepare(
       `SELECT market, MIN(price_gram) AS price FROM listings

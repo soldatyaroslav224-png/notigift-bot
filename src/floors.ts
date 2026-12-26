@@ -1,8 +1,9 @@
 // Настоящий флор модели: два самых дешёвых активных лота на Portals и MRKT, кэш 3 минуты.
 import type { Env } from './auth';
+import { fragmentLots } from './fragfloor';
 import type { ListingInput } from './filters';
 
-export type Offer = { id: string; market: 'portals' | 'mrkt'; price: number };
+export type Offer = { id: string; market: 'portals' | 'mrkt' | 'fragment'; price: number };
 const keyOf = (i: ListingInput) => `${i.collection}|${i.model}`;
 
 async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
@@ -37,6 +38,9 @@ async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
       }
     } catch (error) { console.error('mrkt floor', String(error)); }
   }
+  try {
+    for (const l of await fragmentLots(i.collection, { model: i.model })) offers.push({ id: l.id, market: 'fragment', price: l.price });
+  } catch (error) { console.error('fragment floor', String(error)); }
   return offers.filter((o) => o.price > 0);
 }
 
@@ -49,7 +53,7 @@ export async function marketFloors(env: Env, items: ListingInput[]): Promise<Map
   const result = new Map<string, Offer[]>(cached.results.map((r) => [r.key, JSON.parse(r.data)]));
   const fresh: { k: string; d: string }[] = [];
   // не больше 8 моделей за запуск: лимит внешних запросов Worker
-  for (const [key, item] of [...wanted].filter(([k]) => !result.has(k)).slice(0, 8)) {
+  for (const [key, item] of [...wanted].filter(([k]) => !result.has(k)).slice(0, 5)) {
     const offers = await lookup(env, item);
     if (!offers.length) continue;
     result.set(key, offers);

@@ -1,6 +1,7 @@
 import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser } from './auth';
 import { handleBotUpdate } from './bot';
 import { quote } from './price';
+import { chat } from './chat';
 import { saveTokens, withTokens } from './tokens';
 import type { ListingInput } from './filters';
 import { ingestListings } from './ingest';
@@ -100,6 +101,12 @@ export default {
     }
     env = await withTokens(env);
     if (path === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
+    if (path === '/api/chat') {
+      const user = await authenticate(request, env);
+      if (!user) return json({ error: 'unauthorized' }, 401);
+      const text = request.method === 'POST' ? String(((await request.json()) as any).text || '') : null;
+      return json(await chat(env, user.id, user.first_name || user.username || 'user', text));
+    }
 
     if (path === '/' || path === '/api/health') {
       const status = await env.DB.prepare('SELECT * FROM market_status').all();
@@ -379,12 +386,18 @@ export default {
       if (q) Object.assign(floors, q.floors);
       const estimate = q ? Math.round(q.price * 100) / 100 : 0;
       const stars = (gram: number) => Math.round(gram * Number(env.GRAM_TO_STARS || '48.3'));
+      const n = parsed.number;
+      const nice = n <= 100 || /^(\d)\1{2,}$/.test(String(n)) || n % 1000 === 0;
+      const value = q ? q.price * (nice ? 1.15 : 1) : 0;
+      const g = (x: number) => `${x.toFixed(2)} GRAM · ⭐️ ${stars(x)}`;
       const factors = q ? [
-        `Примерная цена: ${estimate} GRAM · ⭐️ ${stars(estimate)}`,
-        `Самый дешёвый лот: ${q.cheapest} GRAM · ⭐️ ${stars(q.cheapest)}`,
-        `Совпадение: ${q.level}, площадок: ${Object.keys(q.floors).length}`,
-        'По активным лотам продавцов',
-      ] : ['Не удалось найти цену: нет активных лотов даже по коллекции'];
+        `Примерная цена: ${g(value)}`,
+        nice ? `Красивый номер #${n}: добавлено 15% (условно)` : '',
+        `Выставлять на продажу: ${g(value * 0.99)}`,
+        `Окуп, если купить дешевле: ${g(value * 0.92)}`,
+        `Самый дешёвый такой лот: ${g(q.cheapest)}`,
+        `Совпадение: ${q.level} · ${Object.keys(q.floors).join(', ')}`,
+      ].filter(Boolean) : ['Не удалось найти цену: нет активных лотов даже по коллекции'];
       const verdict = item.price_gram != null
         ? evaluate(item.price_gram, item.market || 'telegram', await salesLast7d(env, item.collection, item.model), estimate || null, env as any)
         : undefined;

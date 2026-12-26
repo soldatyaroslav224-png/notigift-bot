@@ -290,7 +290,7 @@ document.getElementById('btnCreateFilter').addEventListener('click', async () =>
     max_price: document.getElementById('fMaxPrice').value,
     numbers_expr: document.getElementById('fNumbers').value.trim(),
     rare_numbers_only: document.getElementById('fRareNumbers').checked,
-    min_below_floor_pct: document.getElementById('fOkupOnly').checked ? -999 : Number(document.getElementById('fDeal').value),
+    min_below_floor_pct: Number(document.getElementById('fPct').value) || Number(document.getElementById('fDeal').value),
     monochrome_mode: document.getElementById('fMonochrome').value,
     markets: state.filterMarkets,
   };

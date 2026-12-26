@@ -67,17 +67,22 @@ export function buildCaption(
   const gram = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
   const base = listing.model_floor || listing.collection_floor || 0;
   const trait = (title: string, name: string, rarity: number) => `${title}: <b>${esc(name)}</b>${rarity ? ` · ${rarity}%` : ''}`;
+  const k = base ? listing.price_gram / base : 0;
+  const head = v.kind === 'okup' && v.target !== null ? v.text
+    : !k ? '🆕 <b>НОВЫЙ ЛОТ</b>'
+      : k <= 0.95 ? `🟢 <b>ОКУП · дешевле на ${((1 - k) * 100).toFixed(0)}%</b>`
+        : k >= 2 ? `🔴 <b>Дороже в ${k.toFixed(2)} раза</b>`
+          : k > 1.01 ? `🔴 <b>Дороже на ${((k - 1) * 100).toFixed(0)}%</b>` : '🟡 <b>По флору</b>';
   const lines = [
-    v.text,
-    `🎁 <b>${esc(listing.collection)} #${listing.gift_number}</b>`,
+    head,
+    `<b>${esc(listing.collection)} #${listing.gift_number}</b> · ${esc(listing.market)}`,
     '',
-    `💎 <b>${gram(listing.price_gram)} GRAM</b>   ⭐️ <b>${stars}</b>   ≈ $${usd}`,
-    base ? `📊 Флор ${listing.model_floor ? 'модели' : 'коллекции'}: ${gram(base)} GRAM · ⭐️ ${Math.round(base * r.stars).toLocaleString('ru-RU')}` : '',
-    (listing as any).sales?.avg ? `🧾 Средняя продажа коллекции за месяц: ${gram((listing as any).sales.avg / r.usd)} GRAM` : '',
-    `🏪 ${esc(listing.market.toUpperCase())}`,
+    `💎 <b>${gram(listing.price_gram)} GRAM</b>  ⭐️ <b>${stars}</b>`,
+    base ? `📊 Флор: ${gram(base)} GRAM` : '',
     '',
-    `<blockquote>${trait('Модель', listing.model, listing.model_rarity)}\n${trait('Фон', listing.backdrop, listing.backdrop_rarity)}\n${trait('Узор', listing.pattern, listing.pattern_rarity)}</blockquote>`,
-    `🎯 ${esc(filterName)}`,
+    trait('Модель', listing.model, listing.model_rarity),
+    trait('Фон', listing.backdrop, listing.backdrop_rarity),
+    trait('Узор', listing.pattern, listing.pattern_rarity),
   ].filter((line, index, all) => line !== '' || (index > 0 && all[index - 1] !== ''));
   return lines.join('\n');
 }
@@ -118,8 +123,7 @@ export async function sendListingCard(
     v.text = base ? `📊 К минимуму ${listing.model_floor ? 'модели' : 'коллекции'}: ${relation(listing.price_gram, base)}` : '';
   }
   const caption = buildCaption(listing, v, env, filterName);
-  const photo = listing.image_url && /^https:\/\//.test(listing.image_url)
-    ? listing.image_url : giftImageUrl(listing.collection, listing.gift_number);
+  const photo = giftImageUrl(listing.collection, listing.gift_number);
   return sendCard(env.BOT_TOKEN.trim(), chatId, caption, photo, {
     buyUrl: buildBuyUrl(listing.market, listing.collection, listing.gift_number, listing.buy_url),
     openUrl: listing.tg_url || buildTgNftUrl(listing.collection, listing.gift_number),

@@ -17,3 +17,18 @@ html[data-theme="market"] { --bg:#121212; --surface:#1d1d1d; --surface2:#2a2a2a;
 [data-theme="market"] .vtile { border-radius:22px; }
 [data-theme="market"] .bottom-nav { left:12px; right:12px; bottom:10px; border-radius:32px; background:#1f1f1ff2; border:1px solid #333; }
 [data-theme="market"] .avatar { border-radius:50%; border:3px solid #1689ff; }
+
+/* панель не уезжает; тема «Маркет»: 3 в ряд */
+[data-theme="market"] body { background:radial-gradient(circle at 50% -10%,#24305e 0,#0e1019 55%) fixed; }
+[data-theme="market"] .bottom-nav { left:10px; right:10px; transform:none; width:auto; max-width:460px; margin:0 auto; }
+[data-theme="market"] .card, [data-theme="market"] .gift-card { background:linear-gradient(160deg,#1c2033,#14161f); border-color:#2e3556; box-shadow:0 8px 20px #0006; }
+[data-theme="market"] .button.primary, [data-theme="market"] .buy-btn, [data-theme="market"] .seg button.on, [data-theme="market"] .vdone { background:linear-gradient(135deg,#2f8bff,#7b5cff); }
+[data-theme="market"] #feedList.grid { grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px; }
+[data-theme="market"] #feedList.grid .gift-card { padding:5px; border-radius:18px; font-size:11px; }
+[data-theme="market"] #feedList.grid .price-main { font-size:14px; }
+[data-theme="market"] #feedList.grid .buy-btn { width:100%; padding:7px 0; font-size:12px; }
+[data-theme="market"] .vgrid { grid-template-columns:repeat(3,minmax(0,1fr)); }
+.chat-fab { position:fixed; z-index:4; right:14px; bottom:calc(92px + env(safe-area-inset-bottom)); width:52px; height:52px; border:0; border-radius:50%; font-size:22px; background:#2f8bff; box-shadow:0 8px 20px #0008; }
+.chat-list { flex:1; overflow-y:auto; } .chat-list p { margin:0 0 8px; padding:10px 12px; border-radius:16px; background:#1d1d24; overflow-wrap:anywhere; }
+#splash img { position:absolute; width:72px; height:72px; border-radius:20px; box-shadow:0 14px 30px #0009; animation:float 1.8s ease-in-out infinite alternate; }
+#analyticsPeriod, label.switch-row:has(#fOkupOnly) { display:none; }
