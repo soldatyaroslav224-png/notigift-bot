@@ -64,16 +64,20 @@ export function buildCaption(
   const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   const usd = (listing.price_gram * r.usd).toFixed(2);
   const stars = Math.round(listing.price_gram * r.stars).toLocaleString('ru-RU');
-  const floor = listing.model_floor ? `Флор модели: ${listing.model_floor.toFixed(2)} GRAM` : listing.collection_floor ? `Флор коллекции: ${listing.collection_floor.toFixed(2)} GRAM` : '';
+  const gram = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+  const base = listing.model_floor || listing.collection_floor || 0;
+  const trait = (title: string, name: string, rarity: number) => `${title}: <b>${esc(name)}</b>${rarity ? ` · ${rarity}%` : ''}`;
   const lines = [
-    `<b>${esc(listing.collection)} #${listing.gift_number}</b> · ${esc(listing.market)}`,
     v.text,
+    `🎁 <b>${esc(listing.collection)} #${listing.gift_number}</b>`,
     '',
-    `💰 <b>${listing.price_gram.toFixed(2)} GRAM</b> · ≈$${usd} · ⭐ ${stars}`,
-    floor ? `📊 ${floor}` : '',
-    `🧬 ${esc(listing.model)} ${listing.model_rarity}% · 🎨 ${esc(listing.backdrop)} ${listing.backdrop_rarity}% · 🌀 ${esc(listing.pattern)} ${listing.pattern_rarity}%`,
-    `🎯 Фильтр: ${esc(filterName)}`,
-  ];
+    `💎 <b>${gram(listing.price_gram)} GRAM</b>   ⭐️ <b>${stars}</b>   ≈ $${usd}`,
+    base ? `📊 Флор ${listing.model_floor ? 'модели' : 'коллекции'}: ${gram(base)} GRAM · ⭐️ ${Math.round(base * r.stars).toLocaleString('ru-RU')}` : '',
+    `🏪 ${esc(listing.market.toUpperCase())}`,
+    '',
+    `<blockquote>${trait('Модель', listing.model, listing.model_rarity)}\n${trait('Фон', listing.backdrop, listing.backdrop_rarity)}\n${trait('Узор', listing.pattern, listing.pattern_rarity)}</blockquote>`,
+    `🎯 ${esc(filterName)}`,
+  ].filter((line, index, all) => line !== '' || (index > 0 && all[index - 1] !== ''));
   return lines.join('\n');
 }
 

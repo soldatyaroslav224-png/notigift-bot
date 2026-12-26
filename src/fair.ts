@@ -3,9 +3,9 @@
 import type { Env } from './auth';
 import { median } from './profit';
 
-export async function fairPrice(env: Env, item: { id?: string; collection: string; model: string; backdrop: string }) {
+export async function fairPrice(env: Env, item: { id?: string; collection: string; model: string; backdrop: string; pattern?: string }) {
   const rows = (await env.DB.prepare(
-    `SELECT id, market, model, backdrop, price_gram FROM listings
+    `SELECT id, market, model, backdrop, pattern, price_gram FROM listings
      WHERE collection = ? AND listed_at > unixepoch() - 86400 ORDER BY listed_at DESC LIMIT 1000`,
   ).bind(item.collection).all<any>()).results.filter((r) => r.id !== item.id);
   const floors = new Map<string, number>();
@@ -21,5 +21,7 @@ export async function fairPrice(env: Env, item: { id?: string; collection: strin
   // надбавка за фон: во сколько раз лоты с этим фоном дороже обычных (нужно от 5 лотов)
   const same = rows.filter((r) => r.backdrop === item.backdrop).map((r) => r.price_gram);
   const k = same.length >= 5 ? Math.min(3, Math.max(1, median(same) / median(rows.map((r) => r.price_gram)))) : 1;
-  return { price: base * k, base, backdropK: k, markets: [...floors] };
+  const symbol = rows.filter((r) => r.pattern === item.pattern).map((r) => r.price_gram);
+  const patternK = symbol.length >= 5 ? Math.min(2, Math.max(1, median(symbol) / median(rows.map((r) => r.price_gram)))) : 1;
+  return { price: base * k * patternK, base, backdropK: k, patternK, markets: [...floors] };
 }

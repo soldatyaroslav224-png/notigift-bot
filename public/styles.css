@@ -74,3 +74,22 @@ button,.pill,.find { transition: transform .15s ease, opacity .2s ease; } button
 .chosen img.patterns { filter:brightness(0) invert(.88); }
 .filter-pics { display:flex; gap:6px; margin-bottom:6px; }
 .filter-pics img { width:44px; height:44px; border-radius:12px; background:#1e1e21; object-fit:contain; }
+
+/* кнопки, сетка, анимации */
+.seg { display:flex; flex-wrap:wrap; gap:6px; margin-top:8px; }
+.seg button { flex:1 1 30%; min-height:42px; border:1px solid #2a2a2f; border-radius:12px; background:#151517; color:var(--text); font-weight:600; }
+.seg button.on { background:#e4e4e7; color:#0a0a0b; }
+#fOkupOnly { appearance:none; width:52px; height:30px; border-radius:20px; background:#2a2a2f; position:relative; transition:background .2s; }
+#fOkupOnly::after { content:""; position:absolute; top:3px; left:3px; width:24px; height:24px; border-radius:50%; background:#fff; transition:transform .2s; }
+#fOkupOnly:checked { background:#22c55e; } #fOkupOnly:checked::after { transform:translateX(22px); }
+.view-toggle { display:block; margin:0 0 10px auto; padding:9px 14px; border:1px solid #2a2a2f; border-radius:12px; background:#151517; color:var(--text); }
+#feedList.grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; align-items:start; }
+#feedList.grid .gift-card { margin:0; padding:8px; }
+#feedList.grid .gift-top, #feedList.grid .gift-price-row, #feedList.grid .floor-bar { flex-direction:column; align-items:stretch; }
+#feedList.grid .gift-thumb { width:100%; height:auto; aspect-ratio:1; }
+#feedList.grid .gift-thumb img { width:100%; height:100%; object-fit:cover; }
+#feedList.grid .gift-traits { display:none; }
+.filter-row { position:relative; padding-top:52px; }
+.filter-row [data-delete] { position:absolute; top:10px; right:10px; }
+.screen.active, .tab.active, .sheet { animation:rise .3s ease both; }
+.gift-card:nth-child(2) { animation-delay:.04s; } .gift-card:nth-child(3) { animation-delay:.08s; }

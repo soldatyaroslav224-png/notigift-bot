@@ -355,6 +355,7 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
     const g = data.item;
     const row = (title, value, chance) => `<div class="row"><span>${title}</span><b>${escapeHtml(value)}${chance ? ` · ${chance}%` : ''}</b></div>`;
     const estimate = Number(data.estimate || 0);
+    setTimeout(() => { if (data.factors?.length) output.insertAdjacentHTML('beforeend', `<div class="card">${data.factors.map((line) => escapeHtml(line)).join('<br>')}</div>`); }, 0);
     const conversion = estimate > 0
       ? `<div class="row"><span>≈ $${fmt(estimate * state.rates.gram_to_usd)}</span><b>${Math.round(estimate * state.rates.gram_to_stars).toLocaleString('ru-RU')} ⭐️</b></div>`
       : '';

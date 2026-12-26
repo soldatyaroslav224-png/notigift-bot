@@ -1,4 +1,6 @@
 import { isUserAllowed, type Env } from './auth';
+import { fairPrice } from './fair';
+import { fetchGift } from './gift';
 import { calcDiffPct, type ListingInput } from './filters';
 import { buildBuyUrl, buildTgNftUrl, MARKET_LABELS, parseGiftLink } from './markets';
 
@@ -95,18 +97,19 @@ export async function sendListingAlert(
 }
 
 export async function sendStartMenu(env: Env, chatId: number, username: string): Promise<unknown> {
-  const filterStats = await env.DB.prepare(
-    'SELECT COUNT(*) AS total, SUM(CASE WHEN enabled = 1 THEN 1 ELSE 0 END) AS active FROM filters WHERE user_id = ? OR user_id = 0',
-  ).bind(chatId).first<{ total: number; active: number }>();
-  const dayStart = Math.floor(new Date().setUTCHours(0, 0, 0, 0) / 1000);
-  const alertStats = await env.DB.prepare(
-    'SELECT COUNT(*) AS total, SUM(CASE WHEN sent_at >= ? THEN 1 ELSE 0 END) AS today FROM sent_alerts WHERE user_id = ?',
-  ).bind(dayStart, chatId).first<{ total: number; today: number }>();
+  let stats: { total: number; on_count: number; lots: number } | null = null;
+  try {
+    stats = await env.DB.prepare(
+      `SELECT (SELECT COUNT(*) FROM filters) AS total, (SELECT COUNT(*) FROM filters WHERE enabled = 1) AS on_count,
+       (SELECT COUNT(*) FROM listings WHERE listed_at > unixepoch() - 600) AS lots`,
+    ).first();
+  } catch (error) { console.error('start stats', String(error)); }
   const text = [
-    `👋 <b>${esc(username)}</b> · 🟢 Трекер работает`,
-    `<blockquote>💎 <b>Приватный доступ</b> · NotiGift\n🎯 Активные фильтры: <b>${filterStats?.active ?? 0} из ${filterStats?.total ?? 0}</b>\n🔔 Найдено сегодня: <b>${alertStats?.today ?? 0}</b> · всего ${alertStats?.total ?? 0}</blockquote>`,
-    '🟢 Telegram  🟢 MRKT  🟢 Portals · Fragment',
-    '💡 <i>Отправь ссылку на подарок (<code>t.me/nft/...</code>) — покажу его оценку и флоры.</i>',
+    `👋 <b>${esc(username)}</b>`,
+    stats ? `<blockquote>🎯 Включено фильтров: <b>${stats.on_count} из ${stats.total}</b>\n🆕 Лотов за 10 минут: <b>${stats.lots}</b></blockquote>` : '⚠️ База данных сейчас не отвечает, алерты не отправляются.',
+    stats && !stats.on_count ? '⚠️ Включите хотя бы один фильтр, чтобы получать алерты.' : '',
+    stats && !stats.lots ? '⚠️ Новых лотов нет: проверьте, запущен ли коллектор на ПК.' : '',
+    '💡 <i>Пришлите ссылку t.me/nft/..., и я покажу цену.</i>',
   ].join('\n');
   return tgApi(env, 'sendMessage', {
     chat_id: chatId,
@@ -149,21 +152,14 @@ export async function handleBotUpdate(env: Env, update: any): Promise<void> {
 
   const parsed = parseGiftLink(text);
   if (parsed) {
-    const row = await env.DB.prepare(
-      "SELECT * FROM listings WHERE LOWER(REPLACE(collection, ' ', '')) = LOWER(?) AND gift_number = ? ORDER BY listed_at DESC LIMIT 1",
-    ).bind(parsed.slug, parsed.number).first<ListingInput>();
-    if (!row) {
-      await tgApi(env, 'sendMessage', {
-        chat_id: chatId,
-        text: `🔍 Подарок <b>${esc(parsed.slug)} #${parsed.number}</b> пока не найден в базе.`,
-        parse_mode: 'HTML',
-      });
-      return;
-    }
-    const floors = await env.DB.prepare(
-      'SELECT floor_portals, floor_telegram, floor_mrkt, floor_fragment FROM model_floors WHERE collection = ? AND model = ? LIMIT 1',
-    ).bind(row.collection, row.model).first<FloorSummary>();
-    await sendListingAlert(env, chatId, row, 'Оценка по ссылке', floors || undefined);
+    const item = await fetchGift(parsed.slug, parsed.number);
+    const fair = item ? await fairPrice(env, item) : null;
+    const price = fair ? `≈ <b>${fair.price.toFixed(2)} GRAM</b> · ⭐️ ${Math.round(fair.price * Number(env.GRAM_TO_STARS || '48.3'))}` : 'Свежих лотов этой модели пока нет';
+    await tgApi(env, 'sendMessage', {
+      chat_id: chatId,
+      parse_mode: 'HTML',
+      text: item ? `🎁 <b>${esc(item.collection)} #${parsed.number}</b>\n${price}\n\nМодель: ${esc(item.model)} · ${item.model_rarity}%\nФон: ${esc(item.backdrop)} · ${item.backdrop_rarity}%\nУзор: ${esc(item.pattern)} · ${item.pattern_rarity}%` : 'Подарок не найден.',
+    });
     return;
   }
   await tgApi(env, 'sendMessage', {

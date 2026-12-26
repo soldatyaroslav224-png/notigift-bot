@@ -1,5 +1,6 @@
 import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser } from './auth';
 import { handleBotUpdate } from './bot';
+import { fairPrice } from './fair';
 import type { ListingInput } from './filters';
 import { ingestListings } from './ingest';
 import { parseGiftLink } from './markets';
@@ -127,6 +128,23 @@ export default {
           telegram_error: error instanceof Error ? error.message : String(error),
         });
       }
+    }
+    if (path === '/api/setup') {
+      const token = (env.BOT_TOKEN || '').trim();
+      if (!token) return json({ ok: false, problem: 'BOT_TOKEN не задан в Worker' });
+      const api = (method: string, body: object = {}) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+      }).then((r) => r.json() as Promise<any>);
+      const before = await api('getWebhookInfo');
+      const set = await api('setWebhook', { url: `${url.origin}/webhook`, allowed_updates: ['message'] });
+      let database: unknown;
+      try {
+        database = await env.DB.prepare(
+          `SELECT (SELECT COUNT(*) FROM filters WHERE enabled = 1) AS filters_on,
+           (SELECT COUNT(*) FROM listings WHERE listed_at > unixepoch() - 600) AS lots_10min`,
+        ).first();
+      } catch (error) { database = String(error); }
+      return json({ ok: Boolean(set.ok), webhook_before: before.result?.url || before.description, last_error: before.result?.last_error_message || null, webhook_set: set.description, database });
     }
     if (path === '/webhook' && request.method === 'POST') {
       const update = await request.json();
@@ -350,11 +368,18 @@ export default {
          GROUP BY market`,
       ).bind(item.collection, item.model).all<{ market: string; model: number; collection: number }>()).results;
       const values = Object.values(floors);
-      const estimate = values.length ? Math.min(...values) : 0;
+      const fair = await fairPrice(env, { ...item, floors });
+      const estimate = fair ? Math.round(fair.price * 100) / 100 : values.length ? Math.min(...values) : 0;
+      const factors = fair ? [
+        `Модель ${item.model} (${item.model_rarity}%): ${fair.base.toFixed(2)} GRAM по ${fair.markets.length} площ.`,
+        `Фон ${item.backdrop} (${item.backdrop_rarity}%): ×${fair.backdropK.toFixed(2)}`,
+        `Узор ${item.pattern} (${item.pattern_rarity}%): ×${fair.patternK.toFixed(2)}`,
+        'Оценка по ценам продавцов, не по продажам',
+      ] : [];
       const verdict = item.price_gram != null
         ? evaluate(item.price_gram, item.market || 'telegram', await salesLast7d(env, item.collection, item.model), estimate || null, env as any)
         : undefined;
-      return json({ item, floors, estimate, market_prices: marketPrices, ...(verdict ? { verdict } : {}) });
+      return json({ item, floors, factors, estimate, market_prices: marketPrices, ...(verdict ? { verdict } : {}) });
     }
     if (path === '/api/profile' && request.method === 'GET') {
       const filters = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM filters WHERE user_id = ? OR user_id = 0')

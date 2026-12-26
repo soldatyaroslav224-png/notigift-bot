@@ -121,7 +121,9 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
           const key = `${i.collection}\u0000${i.model}`;
           if (!salesCache.has(key)) salesCache.set(key, await salesLast7d(env, i.collection, i.model));
           const verdict = evaluate(i.price_gram, i.market, salesCache.get(key)!, i.model_floor || null, env as any);
-          if (verdict.kind !== 'okup') continue;
+          // пока нет истории продаж: окуп = минимум на 5% ниже флора модели
+          const belowFloor = verdict.target === null && !!i.model_floor && i.price_gram <= i.model_floor * 0.95;
+          if (verdict.kind !== 'okup' && !belowFloor) continue;
         }
         filter = candidate;
         break;
