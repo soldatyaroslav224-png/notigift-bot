@@ -1,0 +1,19 @@
+#splash { position:fixed; inset:0; z-index:999; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:18px; background:radial-gradient(circle at 50% 40%,#4c1d95,#0b0620 70%); perspective:700px; transition:opacity .4s; animation:splashOut .4s 4s forwards; }
+#splash.gone { opacity:0; pointer-events:none; visibility:hidden; transition:opacity .4s, visibility 0s .4s; }
+#splash .cat { width:190px; border-radius:36px; background:linear-gradient(145deg,#facc15,#f97316); box-shadow:0 30px 60px #000a; animation:float 1.6s ease-in-out infinite alternate; }
+#splash b { font-size:30px; color:#fff; letter-spacing:1px; }
+#splash i { position:absolute; font-style:normal; font-size:34px; opacity:.55; animation:float 2s ease-in-out infinite alternate; }
+@keyframes float { from { transform:rotateY(-18deg) translateY(6px); } to { transform:rotateY(18deg) translateY(-10px); } }
+@keyframes splashOut { to { opacity:0; visibility:hidden; } }
+.avatar img { width:100%; height:100%; border-radius:inherit; object-fit:cover; }
+
+/* дизайн «Маркет» */
+html[data-theme="market"] { --bg:#121212; --surface:#1d1d1d; --surface2:#2a2a2a; --accent:#1689ff; --blue:#1689ff; }
+[data-theme="market"] body { background:#121212; }
+[data-theme="market"] .card, [data-theme="market"] .gift-card { background:#1d1d1d; border:1px solid #2b2b2b; border-radius:26px; }
+[data-theme="market"] .gift-thumb { border-radius:20px; overflow:hidden; }
+[data-theme="market"] .input, [data-theme="market"] .seg button, [data-theme="market"] .view-toggle { border-radius:999px; }
+[data-theme="market"] .button.primary, [data-theme="market"] .buy-btn, [data-theme="market"] .seg button.on, [data-theme="market"] .vdone { background:#1689ff; color:#fff; border-radius:999px; }
+[data-theme="market"] .vtile { border-radius:22px; }
+[data-theme="market"] .bottom-nav { left:12px; right:12px; bottom:10px; border-radius:32px; background:#1f1f1ff2; border:1px solid #333; }
+[data-theme="market"] .avatar { border-radius:50%; border:3px solid #1689ff; }

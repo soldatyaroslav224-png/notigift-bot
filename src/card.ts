@@ -73,6 +73,7 @@ export function buildCaption(
     '',
     `💎 <b>${gram(listing.price_gram)} GRAM</b>   ⭐️ <b>${stars}</b>   ≈ $${usd}`,
     base ? `📊 Флор ${listing.model_floor ? 'модели' : 'коллекции'}: ${gram(base)} GRAM · ⭐️ ${Math.round(base * r.stars).toLocaleString('ru-RU')}` : '',
+    (listing as any).sales?.avg ? `🧾 Средняя продажа коллекции за месяц: ${gram((listing as any).sales.avg / r.usd)} GRAM` : '',
     `🏪 ${esc(listing.market.toUpperCase())}`,
     '',
     `<blockquote>${trait('Модель', listing.model, listing.model_rarity)}\n${trait('Фон', listing.backdrop, listing.backdrop_rarity)}\n${trait('Узор', listing.pattern, listing.pattern_rarity)}</blockquote>`,

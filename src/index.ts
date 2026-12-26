@@ -1,6 +1,7 @@
 import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser } from './auth';
 import { handleBotUpdate } from './bot';
-import { fairPrice } from './fair';
+import { quote } from './price';
+import { saveTokens, withTokens } from './tokens';
 import type { ListingInput } from './filters';
 import { ingestListings } from './ingest';
 import { parseGiftLink } from './markets';
@@ -92,6 +93,12 @@ export default {
     try {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/api/tokens' && request.method === 'POST') {
+      if (!env.INGEST_SECRET || request.headers.get('X-Ingest-Secret') !== env.INGEST_SECRET) return json({ error: 'forbidden' }, 403);
+      await saveTokens(env, await request.json());
+      return json({ ok: true });
+    }
+    env = await withTokens(env);
     if (path === '/api/ingest' && request.method === 'POST') return handleIngest(request, env);
 
     if (path === '/' || path === '/api/health') {
@@ -368,14 +375,16 @@ export default {
          GROUP BY market`,
       ).bind(item.collection, item.model).all<{ market: string; model: number; collection: number }>()).results;
       const values = Object.values(floors);
-      const fair = await fairPrice(env, { ...item, floors });
-      const estimate = fair ? Math.round(fair.price * 100) / 100 : values.length ? Math.min(...values) : 0;
-      const factors = fair ? [
-        `Модель ${item.model} (${item.model_rarity}%): ${fair.base.toFixed(2)} GRAM по ${fair.markets.length} площ.`,
-        `Фон ${item.backdrop} (${item.backdrop_rarity}%): ×${fair.backdropK.toFixed(2)}`,
-        `Узор ${item.pattern} (${item.pattern_rarity}%): ×${fair.patternK.toFixed(2)}`,
-        'Оценка по ценам продавцов, не по продажам',
-      ] : [];
+      const q = await quote(env, item);
+      if (q) Object.assign(floors, q.floors);
+      const estimate = q ? Math.round(q.price * 100) / 100 : 0;
+      const stars = (gram: number) => Math.round(gram * Number(env.GRAM_TO_STARS || '48.3'));
+      const factors = q ? [
+        `Примерная цена: ${estimate} GRAM · ⭐️ ${stars(estimate)}`,
+        `Самый дешёвый лот: ${q.cheapest} GRAM · ⭐️ ${stars(q.cheapest)}`,
+        `Совпадение: ${q.level}, площадок: ${Object.keys(q.floors).length}`,
+        'По активным лотам продавцов',
+      ] : ['Не удалось найти цену: нет активных лотов даже по коллекции'];
       const verdict = item.price_gram != null
         ? evaluate(item.price_gram, item.market || 'telegram', await salesLast7d(env, item.collection, item.model), estimate || null, env as any)
         : undefined;
@@ -405,8 +414,9 @@ export default {
 
   async scheduled(_event: ScheduledEvent, env: Env, ctx: ExecutionContext): Promise<void> {
     ctx.waitUntil((async () => {
-      const { allItems, results } = await syncAllMarkets(env);
-      const ingested = await ingestListings(env, allItems);
+      const live = await withTokens(env);
+      const { allItems, results } = await syncAllMarkets(live);
+      const ingested = await ingestListings(live, allItems);
       console.log('Live sync done:', JSON.stringify({
         inserted: ingested.inserted,
         alerted: ingested.alerted,

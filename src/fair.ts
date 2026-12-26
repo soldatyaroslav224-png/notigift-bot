@@ -6,7 +6,7 @@ import { median } from './profit';
 export async function fairPrice(env: Env, item: { id?: string; collection: string; model: string; backdrop: string; pattern?: string }) {
   const rows = (await env.DB.prepare(
     `SELECT id, market, model, backdrop, pattern, price_gram FROM listings
-     WHERE collection = ? AND listed_at > unixepoch() - 86400 ORDER BY listed_at DESC LIMIT 1000`,
+     WHERE collection = ? AND listed_at > unixepoch() - 3600 ORDER BY listed_at DESC LIMIT 1000`,
   ).bind(item.collection).all<any>()).results.filter((r) => r.id !== item.id);
   const floors = new Map<string, number>();
   for (const r of rows) {

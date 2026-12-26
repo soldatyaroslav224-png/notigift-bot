@@ -77,14 +77,13 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     // без цен маркетов берём лоты из базы, но только если их хотя бы три
     const given = Object.entries((i as any).floors || {})
       .map(([market, price]) => ({ market, price_gram: Number(price) })).filter((f) => f.price_gram > 0);
-    const source = given.length ? given : offers.length ? offers.map((o) => ({ market: o.market, price_gram: o.price }))
-      : i.model !== 'Fragment Lot' && peers.length >= 3 ? peers : [];
+    // флор только по живым запросам к маркетам, старые лоты из базы не считаются
+    const source = given.length ? given : offers.map((o) => ({ market: o.market, price_gram: o.price }));
     for (const p of source) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
     const values = Object.values(floors);
     i.model_floor = (values.length ? Math.min(...values) : 0);
     i.floor_is_baseline = !i.model_floor;
-    const others = groups.get(i.collection)!.filter((p) => p.id !== i.id).map((p) => p.price_gram);
-    i.collection_floor = others.length ? Math.min(...others) : 0;
+    i.collection_floor = 0;
     i.listed_at = i.listed_at || now;
   }
 

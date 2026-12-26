@@ -177,6 +177,17 @@ async def floors(item):
     return result
 
 
+async def sales_info(item):
+    """Средняя цена продажи коллекции по данным самого Telegram (Telegram + Fragment)."""
+    slug = "".join(c for c in item["collection"] if c.isalnum()) + f"-{item['gift_number']}"
+    try:
+        v = await tg(functions.payments.GetUniqueStarGiftValueInfoRequest(slug=slug))
+    except Exception as error:
+        print("  sales", type(error).__name__, str(error)[:100])
+        return None
+    return {"avg": v.average_price / 100} if v.currency == "USD" and v.average_price else None
+
+
 async def main():
     global tg
     api_id = ask("TG_API_ID", "api_id с my.telegram.org")
@@ -189,12 +200,18 @@ async def main():
     save()
     while True:
         started, budget = time.time(), 15
+        try:
+            body = {m: (await token(m))["Authorization"] for m in ("mrkt", "portals")}
+            requests.post(f"{url}/api/tokens", json=body, headers={"X-Ingest-Secret": secret}, timeout=30).raise_for_status()
+        except Exception as error:
+            print("tokens ОШИБКА", type(error).__name__, str(error)[:150])
         for source in (telegram, portals, mrkt):
             try:
                 fresh = [x for x in await source() if x["id"] not in seen][:budget]
                 budget -= len(fresh)
                 for item in fresh:
                     item["floors"] = await floors(item)
+                    item["sales"] = await sales_info(item)
                 if fresh:
                     r = await asyncio.to_thread(requests.post, f"{url}/api/ingest", json={"listings": fresh},
                                                 headers={"X-Ingest-Secret": secret}, timeout=60)

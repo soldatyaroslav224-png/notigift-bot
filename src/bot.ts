@@ -1,5 +1,6 @@
 import { isUserAllowed, type Env } from './auth';
-import { fairPrice } from './fair';
+import { quote } from './price';
+import { withTokens } from './tokens';
 import { fetchGift } from './gift';
 import { calcDiffPct, type ListingInput } from './filters';
 import { buildBuyUrl, buildTgNftUrl, MARKET_LABELS, parseGiftLink } from './markets';
@@ -153,8 +154,8 @@ export async function handleBotUpdate(env: Env, update: any): Promise<void> {
   const parsed = parseGiftLink(text);
   if (parsed) {
     const item = await fetchGift(parsed.slug, parsed.number);
-    const fair = item ? await fairPrice(env, item) : null;
-    const price = fair ? `≈ <b>${fair.price.toFixed(2)} GRAM</b> · ⭐️ ${Math.round(fair.price * Number(env.GRAM_TO_STARS || '48.3'))}` : 'Свежих лотов этой модели пока нет';
+    const found = item ? await quote(await withTokens(env), item) : null;
+    const price = found ? `≈ <b>${found.price.toFixed(2)} GRAM</b> · ⭐️ ${Math.round(found.price * Number(env.GRAM_TO_STARS || '48.3'))}\nСовпадение: ${found.level}` : 'Не удалось найти цену';
     await tgApi(env, 'sendMessage', {
       chat_id: chatId,
       parse_mode: 'HTML',
