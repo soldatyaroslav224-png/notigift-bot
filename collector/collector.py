@@ -30,9 +30,31 @@ auth, catalog, models, floor_cache, seen = {}, {}, {}, {}, set()
 cursor = 0
 
 
+class HttpError(Exception):
+    def __init__(self, code):
+        super().__init__(f"HTTP {code}")
+        self.code = code
+
+
+cooldown = {}
+
+
+def pause(market, error):
+    """403/410/429: площадка отдыхает, одна строка вместо спама."""
+    code = getattr(error, "code", None) or next((c for c in (403, 410, 429) if str(c) in str(error)), None)
+    if code in (403, 410, 429):
+        cooldown[market] = time.time() + (120 if code == 429 else 1800)
+    return code
+
+
+def paused(market):
+    return int(max(0, cooldown.get(market, 0) - time.time()))
+
+
 def http(method, url, **kw):
     r = requests.request(method, url, impersonate="chrome", timeout=20, **kw)
-    r.raise_for_status()
+    if r.status_code >= 400:
+        raise HttpError(r.status_code)
     return r.json()
 
 
@@ -81,17 +103,22 @@ async def portals():
 async def mrkt_post(path, body):
     head = await token("mrkt")
     base = {"count": 20, "cursor": "", "collectionNames": [], "modelNames": [], "backdropNames": [], "symbolNames": []}
-    return await asyncio.to_thread(http, "POST", f"https://api.tgmrkt.io/api/v1/{path}", json={**base, **body}, headers=head)
+    return await asyncio.to_thread(http, "POST", f"https://api.tgmrkt.io/api/v1/{path}", json={**base, **body}, headers={**head, "Referer": "https://cdn.tgmrkt.io/"})
 
 
 async def mrkt():
     out = []
-    data = await mrkt_post("feed", {"type": ["listing"], "ordering": "Latest", "lowToHigh": False})
-    for e in data["items"]:
-        g = e["gift"]
+    query = {"ordering": None, "lowToHigh": False}
+    try:
+        data = await mrkt_post("gifts/saling", query)
+    except HttpError as error:
+        if error.code != 400:
+            raise
+        data = await mrkt_post("gifts/saling", {"ordering": "Price", "lowToHigh": True})
+    for g in data["gifts"]:
         t = lambda k: (g[f"{k}Name"], (g.get(f"{k}RarityPerMille") or 0) / 10)
         out.append(lot("mrkt", g["id"], g.get("collectionTitle") or g["collectionName"], g["number"], t("model"),
-                       t("backdrop"), t("symbol"), (e.get("amount") or g["salePrice"]) / 1e9,
+                       t("backdrop"), t("symbol"), g["salePrice"] / 1e9,
                        f"https://t.me/mrkt/app?startapp={g['id'].replace('-', '')}"))
     return out
 
@@ -167,12 +194,16 @@ async def floors(item):
     result = {}
     for market, source in (("portals", floor_portals), ("mrkt", floor_mrkt),
                            ("telegram", floor_telegram), ("tonnel", floor_tonnel)):
+        if paused(market):
+            continue
         try:
+            await asyncio.sleep(0.8)
             prices = await source(*key, item["gift_number"])
             if prices:
                 result[market] = round(min(prices), 2)
         except Exception as error:
-            print("  floor", market, type(error).__name__, str(error)[:120])
+            code = pause(market, error)
+            print(f"  цены {market}: {'пауза ' + str(code) if code in (403, 410, 429) else str(error)[:80]}")
     floor_cache[key] = (result, time.time())
     return result
 
@@ -199,28 +230,39 @@ async def main():
     cfg["TG_SESSION"] = tg.session.save()
     save()
     while True:
-        started, budget = time.time(), 15
+        started = time.time()
         try:
             body = {m: (await token(m))["Authorization"] for m in ("mrkt", "portals")}
             requests.post(f"{url}/api/tokens", json=body, headers={"X-Ingest-Secret": secret}, timeout=30).raise_for_status()
         except Exception as error:
             print("tokens ОШИБКА", type(error).__name__, str(error)[:150])
+        report = []
         for source in (telegram, portals, mrkt):
+            name = source.__name__
+            if paused(name):
+                report.append(f"{name:<9} пауза {paused(name)} с")
+                continue
             try:
-                fresh = [x for x in await source() if x["id"] not in seen][:budget]
-                budget -= len(fresh)
-                for item in fresh:
+                found = await source()
+                new = [x for x in found if x["id"] not in seen]
+                batch = new[:8]  # у каждой площадки свой лимит за круг
+                for item in batch:
                     item["floors"] = await floors(item)
                     item["sales"] = await sales_info(item)
-                if fresh:
-                    r = await asyncio.to_thread(requests.post, f"{url}/api/ingest", json={"listings": fresh},
+                if batch:
+                    r = await asyncio.to_thread(requests.post, f"{url}/api/ingest", json={"listings": batch},
                                                 headers={"X-Ingest-Secret": secret}, timeout=60)
-                    r.raise_for_status()
-                    seen.update(x["id"] for x in fresh)
-                print(source.__name__, "новых:", len(fresh), flush=True)
+                    if r.status_code >= 400:
+                        raise RuntimeError(f"Worker ответил {r.status_code}")
+                    seen.update(x["id"] for x in batch)
+                report.append(f"{name:<9} найдено {len(found):>3} · новых {len(new):>3} · отправлено {len(batch)}")
             except Exception as error:
-                print(source.__name__, "ОШИБКА", type(error).__name__, str(error)[:200], flush=True)
-        await asyncio.sleep(max(5, 30 - (time.time() - started)))
+                pause(name, error)
+                report.append(f"{name:<9} ОШИБКА {str(error)[:90]}")
+        if paused("tonnel"):
+            report.append(f"tonnel    пауза {paused('tonnel')} с (защита сайта)")
+        print(time.strftime("\n[%H:%M:%S]"), *report, sep="\n  ", flush=True)
+        await asyncio.sleep(max(5, 60 - (time.time() - started)))
 
 
 asyncio.run(main())

@@ -1,6 +1,7 @@
 import { getAllowedUserIds, isUserAllowed, verifyInitData, type Env, type TgUser } from './auth';
 import { handleBotUpdate } from './bot';
 import { quote } from './price';
+import { loadMono } from './mono';
 import { chat } from './chat';
 import { saveTokens, withTokens } from './tokens';
 import type { ListingInput } from './filters';
@@ -113,7 +114,7 @@ export default {
       const listings = await env.DB.prepare('SELECT COUNT(*) AS total FROM listings')
         .first<{ total: number }>();
       return json({
-        ok: true, service: 'notigift-bot', markets: status.results || [], listings_total: listings?.total ?? 0,
+        ok: true, service: 'notigift-bot', monochrome: await loadMono(env).then((m) => ({ entries: m.keys.size, error: m.error })), markets: status.results || [], listings_total: listings?.total ?? 0,
       });
     }
     if (path === '/api/bot-check' && request.method === 'GET') {

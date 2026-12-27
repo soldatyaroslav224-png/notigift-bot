@@ -16,7 +16,17 @@ export async function salesLast7d(env: Env, collection: string, model: string): 
 
 export async function salesLast7dForModels(env: Env, models: { collection: string; model: string }[]) {
   const result = new Map<string, number[]>();
-  for (const m of models) result.set(`${m.collection}\u0000${m.model}`, await salesLast7d(env, m.collection, m.model));
+  if (!models.length) return result;
+  const rows = await env.DB.prepare(
+    `SELECT s.collection, s.model, s.price_gram FROM sales s
+     JOIN (SELECT DISTINCT json_extract(value,'$.collection') AS c, json_extract(value,'$.model') AS m FROM json_each(?)) w
+       ON w.c = s.collection AND w.m = s.model
+     WHERE s.sold_at > unixepoch() - ? ORDER BY s.sold_at DESC LIMIT 2000`,
+  ).bind(JSON.stringify(models), WEEK).all<{ collection: string; model: string; price_gram: number }>();
+  for (const r of rows.results || []) {
+    const key = `${r.collection}\u0000${r.model}`;
+    (result.get(key) || result.set(key, []).get(key)!).push(Number(r.price_gram));
+  }
   return result;
 }
 

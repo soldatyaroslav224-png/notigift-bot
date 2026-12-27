@@ -8,7 +8,7 @@ q = lambda s: urllib.parse.quote(s, safe="")
 
 
 def get(path):
-    req = urllib.request.Request(API + path, headers={"User-Agent": "notigift"})
+    req = urllib.request.Request(API + path, headers={"User-Agent": "Mozilla/5.0 (X11; Linux x86_64) notigift"})
     return urllib.request.urlopen(req, timeout=30).read()
 
 
@@ -41,8 +41,8 @@ def match(a, b):
 
 
 def center_rgb(backdrop):
-    h = backdrop.get("hex") or backdrop
-    v = h.get("centerColor", h.get("center_color"))
+    h = backdrop.get("hex") or backdrop.get("colors") or backdrop
+    v = h.get("centerColor", h.get("center_color", h.get("center")))
     if v is None:
         return None
     n = v if isinstance(v, int) else int(v.lstrip("#"), 16)
@@ -79,6 +79,7 @@ for entry in json.loads(get("/gifts")):
         print("skip", gift, error)
 
 if not colors_seen or not out:
+    print("Пример фона:", get("/backdrops/Plush%20Pepe")[:600])
     raise SystemExit("Не нашёл цвета фонов или совпадения: проверьте формат /backdrops")
 with open("public/monochrome.json", "w", encoding="utf-8") as f:
     json.dump(out, f, ensure_ascii=False, separators=(",", ":"))

@@ -5,6 +5,7 @@ import { sendListingCard } from './card';
 import { matchesFilter, OKUP_ONLY_FILTER_SENTINEL, type FilterRow, type ListingInput } from './filters';
 import { fetchGift } from './gift';
 import { marketFloors } from './floors';
+import { loadMono } from './mono';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 import { flip, realMarket } from './flip';
 
@@ -62,11 +63,8 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     }
   }
 
-  const site = String(env.WEBAPP_URL || '').replace(/^https?:\/\//, '').replace(/\/$/, '');
-  const mono: Record<string, Record<string, string[]>> = await fetch(`https://${site}/monochrome.json`,
-    { cf: { cacheTtl: 3600, cacheEverything: true } } as RequestInit)
-    .then((r) => r.json() as Promise<Record<string, Record<string, string[]>>>).catch(() => ({}));
-  for (const i of items) i.is_monochrome = Boolean(mono[i.collection]?.[i.model]?.includes(i.backdrop));
+  const mono = await loadMono(env);
+  for (const i of items) i.is_monochrome = mono.keys.has(`${i.collection}|${i.model}|${i.backdrop}`.toLowerCase());
 
   // сначала новые лоты, чтобы им точно достался настоящий флор
   const real = await marketFloors(env, [...items].sort((a, b) => Number(seen.has(a.id!)) - Number(seen.has(b.id!))));

@@ -52,3 +52,28 @@ html[data-theme="market"] { --bg:#121212; --surface:#1d1d1d; --surface2:#2a2a2a;
 [data-theme^="t"] .button.primary, [data-theme^="t"] .buy-btn, [data-theme^="t"] .seg button.on, [data-theme^="t"] .vdone, [data-theme^="t"] .chat-fab { background:var(--grad); color:#08090c; box-shadow:0 6px 18px color-mix(in srgb,var(--a) 35%,transparent); }
 [data-theme^="t"] .bottom-nav { background:#101218f2; border-top:1px solid var(--border); }
 [data-theme^="t"] .nav-btn.active, [data-theme^="t"] .price-main { color:var(--a); }
+
+/* компактные фильтры, ровная лента, профиль без находок */
+#tab-filters .card { padding:12px; gap:8px; margin-bottom:8px; }
+#tab-filters .picker-field, #tab-filters [data-picker-field] { min-height:52px; padding-top:8px; padding-bottom:8px; }
+#tab-filters .input { min-height:40px; padding-top:8px; padding-bottom:8px; }
+#tab-filters label:not(.switch-row) { font-size:13px; gap:4px; }
+#tab-filters .seg { margin-top:2px; grid-template-columns:repeat(auto-fit,minmax(84px,1fr)); } #tab-filters .seg button { min-height:36px; font-size:13px; }
+.gift-title-row { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.gift-card img { object-fit:contain; } .floor-bar { align-items:center; text-align:center; }
+.card:has(#recentFinds) { display:none; }
+.load-more { margin:10px auto; width:100%; justify-content:center; } .load-more[hidden] { display:none; }
+.detail { flex:1; overflow-y:auto; display:flex; flex-direction:column; gap:10px; }
+.detail img { width:min(70%,280px); margin:0 auto; border-radius:24px; }
+.row { display:flex; justify-content:space-between; gap:12px; padding:5px 0; } .row b { text-align:right; }
+a.vdone { text-align:center; text-decoration:none; }
+
+/* светлые и яркие темы */
+[data-theme="light"], [data-theme="neon"] { --grad:linear-gradient(135deg,#22c55e,#0ea5e9); }
+[data-theme="light"] { --bg:#eef4ff; --surface:#ffffff; --surface2:#f3f7ff; --text:#0f172a; --muted:#475569; --border:#d7e2f5; --accent:#16a34a; }
+[data-theme="neon"] { --bg:#05060a; --surface:#10131c; --surface2:#171b28; --text:#f8fafc; --border:#27304a; --accent:#22c55e; }
+[data-theme="light"] body, [data-theme="light"] .vpick, [data-theme="light"] #splash { background:linear-gradient(180deg,#d9e8ff,#f7f4ff) fixed; color:#0f172a; }
+[data-theme="neon"] body, [data-theme="neon"] .vpick, [data-theme="neon"] #splash { background:radial-gradient(circle at 20% 0,#14532d,#05060a 45%) fixed; }
+[data-theme="light"] .card, [data-theme="light"] .gift-card, [data-theme="light"] .vtile, [data-theme="light"] .input, [data-theme="light"] .seg button, [data-theme="light"] .pill, [data-theme="light"] .view-toggle, [data-theme="light"] .bottom-nav, [data-theme="light"] .app-header { background:#fff; color:#0f172a; border-color:#d7e2f5; box-shadow:0 6px 18px #3b6fd61a; }
+[data-theme="neon"] .card, [data-theme="neon"] .gift-card { background:#10131c; border:1px solid #27304a; box-shadow:0 0 18px #22c55e22; }
+[data-theme="light"] :is(.button.primary,.buy-btn,.seg button.on,.vdone,.chat-fab), [data-theme="neon"] :is(.button.primary,.buy-btn,.seg button.on,.vdone,.chat-fab) { background:var(--grad); color:#fff; }
