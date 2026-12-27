@@ -3,7 +3,7 @@ import type { Env } from './auth';
 import { fragmentLots } from './fragfloor';
 import type { ListingInput } from './filters';
 
-export type Offer = { id: string; market: 'portals' | 'mrkt' | 'fragment'; price: number };
+export type Offer = { id: string; market: 'telegram' | 'mrkt' | 'portals' | 'fragment' | 'tonnel'; price: number };
 const keyOf = (i: ListingInput) => `${i.collection}|${i.model}`;
 
 async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
@@ -44,26 +44,43 @@ async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
   return offers.filter((o) => o.price > 0);
 }
 
-export async function marketFloors(env: Env, items: ListingInput[]): Promise<Map<string, Offer[]>> {
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS floor_cache (key TEXT PRIMARY KEY, data TEXT, updated_at INTEGER)').run();
+export async function marketFloors(
+  env: Env,
+  items: ListingInput[],
+  options: { persistCache?: boolean } = {},
+): Promise<Map<string, Offer[]>> {
   const wanted = new Map(items.filter((i) => !['Fragment Lot', 'Unknown', ''].includes(i.model)).map((i) => [keyOf(i), i]));
-  const cached = await env.DB.prepare(
-    'SELECT key, data FROM floor_cache WHERE updated_at > unixepoch() - 180 AND key IN (SELECT value FROM json_each(?))',
-  ).bind(JSON.stringify([...wanted.keys()])).all<{ key: string; data: string }>();
-  const result = new Map<string, Offer[]>(cached.results.map((r) => [r.key, JSON.parse(r.data)]));
+  const result = new Map<string, Offer[]>();
+  try {
+    const cached = await env.DB.prepare(
+      'SELECT key, data FROM floor_cache WHERE updated_at > unixepoch() - 180 AND key IN (SELECT value FROM json_each(?))',
+    ).bind(JSON.stringify([...wanted.keys()])).all<{ key: string; data: string }>();
+    for (const row of cached.results) {
+      try { result.set(row.key, JSON.parse(row.data) as Offer[]); }
+      catch (error) { console.error('invalid floor cache entry', row.key, String(error)); }
+    }
+  } catch (error) {
+    console.error('floor cache read failed; using live market prices', String(error));
+  }
   const fresh: { k: string; d: string }[] = [];
-  // не больше 8 моделей за запуск: лимит внешних запросов Worker
+  // не больше 5 моделей за запуск: лимит внешних запросов Worker
   for (const [key, item] of [...wanted].filter(([k]) => !result.has(k)).slice(0, 5)) {
     const offers = await lookup(env, item);
     if (!offers.length) continue;
     result.set(key, offers);
     fresh.push({ k: key, d: JSON.stringify(offers) });
   }
-  if (fresh.length) {
-    await env.DB.prepare(
-      `INSERT OR REPLACE INTO floor_cache (key, data, updated_at)
-       SELECT json_extract(value,'$.k'), json_extract(value,'$.d'), unixepoch() FROM json_each(?)`,
-    ).bind(JSON.stringify(fresh)).run();
+  if (options.persistCache !== false && fresh.length) {
+    try {
+      await env.DB.prepare(
+        `INSERT INTO floor_cache (key, data, updated_at)
+         SELECT json_extract(value,'$.k'), json_extract(value,'$.d'), unixepoch() FROM json_each(?) WHERE true
+         ON CONFLICT(key) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at
+         WHERE excluded.data != floor_cache.data`,
+      ).bind(JSON.stringify(fresh)).run();
+    } catch (error) {
+      console.error('floor cache write failed', String(error));
+    }
   }
   return result;
 }

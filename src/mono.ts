@@ -9,7 +9,9 @@ export async function loadMono(env: Env) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     const data = await res.json() as Record<string, Record<string, string[]>>;
     for (const [c, models] of Object.entries(data)) {
-      for (const [m, backs] of Object.entries(models)) for (const b of backs) keys.add(`${c}|${m}|${b}`.toLowerCase());
+      for (const [m, backs] of Object.entries(models)) {
+        for (const b of backs) keys.add(`${c}|${m}|${b}`.toLowerCase().trim());
+      }
     }
     return { keys, error: null as string | null };
   } catch (error) {

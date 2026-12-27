@@ -34,7 +34,7 @@
 
 ## Данные маркетов
 
-- Fragment опрашивается Worker по cron раз в минуту; для ограничения набора коллекций задайте `FRAGMENT_COLLECTIONS` в виде списка slug через запятую.
+- Fragment опрашивается Worker по cron раз в три минуты; для ограничения набора коллекций задайте `FRAGMENT_COLLECTIONS` в виде списка slug через запятую.
 - Для MRKT и Portals укажите соответствующие Cloudflare secrets. Источники могут менять API и требовать обновления парсеров.
 - Telegram Market требует MTProto-коллектор. Внешний коллектор может отправлять подготовленные listings на `POST /api/ingest`, передав `X-Ingest-Secret`. `collector/ingest_example.py` показывает форму запроса; получение данных с маркетов намеренно не входит в пример.
 
@@ -44,4 +44,6 @@
 
 - Mini App API принимает только Telegram `initData`, проверенную HMAC подписью бота.
 - `/api/ingest` требует `INGEST_SECRET`; webhook следует задавать только для собственного бота.
+- После изменения `schema.sql` примените миграцию к D1: `npx wrangler d1 execute notigift-db --remote --file=./schema.sql`.
+- Профиль использует `/api/profile`, `/api/keys`, `/api/keys/create`, `/api/keys/redeem` и `/api/subscription/test`; просмотр лота учитывается через `/api/listings/:id/view`.
 - Не отправляйте токен BotFather или другие секреты в чат, коммиты или клиентский код. Если секрет случайно опубликован, немедленно отзовите его у провайдера.

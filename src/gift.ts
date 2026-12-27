@@ -17,9 +17,13 @@ export async function fetchGift(slug: string, num: number) {
   if (!model) return null;
   const [backdrop, backdrop_rarity] = trait('Backdrop');
   const [pattern, pattern_rarity] = trait('Symbol');
+  const release = html.match(/(?:released|release date|issued)\s*(?:on|at|date)?\s*[:#]?\s*((?:19|20)\d{2}(?:-\d{2}(?:-\d{2})?)?)/i)?.[1];
+  const supply = html.match(/(?:total\s+(?:supply|issued)|(?:supply|issued)\s+of)\s*[:#]?\s*([\d,]+)/i)?.[1];
   return {
     collection: meta('og:title').replace(/\s*#\d+$/, '') || slug, gift_number: num, image_url: meta('og:image'),
     model, model_rarity, backdrop, backdrop_rarity, pattern, pattern_rarity,
+    release_period: release || null,
+    collection_supply: supply ? Number(supply.replace(/,/g, '')) || null : null,
   };
 }
 

@@ -40,6 +40,20 @@ function validListing(value: unknown): value is ListingInput {
     && Number.isFinite(item.price_gram) && Number(item.price_gram) > 0;
 }
 
+function subscriptionTier(row?: { tier: number; expires_at: number | null } | null): number {
+  if (!row || (row.expires_at != null && row.expires_at <= Math.floor(Date.now() / 1000))) return 1;
+  return Math.max(1, Math.min(3, Number(row.tier) || 1));
+}
+
+function isOwner(env: Env, userId: number): boolean {
+  return isUserAllowed(env, userId);
+}
+
+function validDuration(value: unknown): number | null {
+  const days = Number(value);
+  return Number.isInteger(days) && days >= 1 && days <= 3650 ? days : null;
+}
+
 async function handleIngest(request: Request, env: Env): Promise<Response> {
   const secret = request.headers.get('X-Ingest-Secret') || '';
   if (!env.INGEST_SECRET || secret !== env.INGEST_SECRET) return json({ error: 'Unauthorized' }, 401);
@@ -106,7 +120,12 @@ export default {
       const user = await authenticate(request, env);
       if (!user) return json({ error: 'unauthorized' }, 401);
       const text = request.method === 'POST' ? String(((await request.json()) as any).text || '') : null;
-      return json(await chat(env, user.id, user.first_name || user.username || 'user', text));
+      try {
+        return json(await chat(env, user.id, user.first_name || user.username || 'user', text));
+      } catch (error) {
+        console.error('chat storage unavailable', String(error));
+        return json({ error: 'Чат временно недоступен. Попробуйте позже.', messages: [] }, 503);
+      }
     }
 
     if (path === '/' || path === '/api/health') {
@@ -249,6 +268,9 @@ export default {
     }
 
     if (path === '/api/sync' && request.method === 'POST') {
+      const current = await env.DB.prepare('SELECT tier, expires_at FROM subscriptions WHERE user_id = ?')
+        .bind(user.id).first<{ tier: number; expires_at: number | null }>();
+      if (subscriptionTier(current) < 3) return json({ error: 'Ускоренный поиск доступен только на тарифе PRO' }, 403);
       const { results, allItems } = await syncAllMarkets(env);
       const ingested = await ingestListings(env, allItems);
       return json({
@@ -279,7 +301,9 @@ export default {
         const like = `%${query}%`;
         bindings.push(like, like, like, like);
       }
-      const listings = await env.DB.prepare(`${sql} ORDER BY ${orderBy} LIMIT 100`).bind(...bindings).all<any>();
+      const listings = await env.DB.prepare(
+        `${sql.replace('SELECT * FROM listings', 'SELECT listings.*, (SELECT COUNT(*) FROM listing_views v WHERE v.listing_id = listings.id) AS views_count FROM listings')} ORDER BY ${orderBy} LIMIT 100`,
+      ).bind(...bindings).all<any>();
       const items = listings.results || [];
       const salesByModel = await salesLast7dForModels(env, items.map((item) => ({
         collection: String(item.collection),
@@ -317,6 +341,11 @@ export default {
       const name = String(body.name || 'Новый фильтр').trim().slice(0, 100);
       const validModes = ['any', 'only', 'without'];
       const mode = validModes.includes(body.monochrome_mode) ? body.monochrome_mode : 'any';
+      const current = await env.DB.prepare('SELECT tier, expires_at FROM subscriptions WHERE user_id = ?')
+        .bind(user.id).first<{ tier: number; expires_at: number | null }>();
+      if (subscriptionTier(current) < 3 && mode !== 'any') {
+        return json({ error: 'Фильтр «Монохром» доступен только на тарифе PRO' }, 403);
+      }
       const result = await env.DB.prepare(
         `INSERT INTO filters
          (user_id, name, enabled, collections_json, models_json, backdrops_json, patterns_json,
@@ -355,14 +384,31 @@ export default {
       const period = url.searchParams.get('period') || '24h';
       const seconds = period === '30d' ? 30 * 86400 : period === '7d' ? 7 * 86400 : 86400;
       const since = Math.floor(Date.now() / 1000) - seconds;
+      const step = period === '24h' ? 3600 : 86400;
+      const bucketCount = Math.ceil(seconds / step);
       const listingCount = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM listings WHERE listed_at >= ?')
         .bind(since).first<{ cnt: number }>();
       const stats = await env.DB.prepare(
         'SELECT COUNT(*) AS cnt, COALESCE(SUM(price_gram), 0) AS vol, COALESCE(AVG(price_gram), 0) AS avg_p FROM sales WHERE sold_at >= ?',
       ).bind(since).first<{ cnt: number; vol: number; avg_p: number }>();
+      const floors = await env.DB.prepare(
+        `SELECT market, CAST((listed_at - ?) / ? AS INTEGER) AS bucket, MIN(model_floor) AS value
+         FROM listings WHERE listed_at >= ? AND model_floor > 0 GROUP BY market, bucket`,
+      ).bind(since, step, since).all<{ market: string; bucket: number; value: number }>();
+      const salesSeries = await env.DB.prepare(
+        `SELECT CAST((sold_at - ?) / ? AS INTEGER) AS bucket, COUNT(*) AS count
+         FROM sales WHERE sold_at >= ? GROUP BY bucket`,
+      ).bind(since, step, since).all<{ bucket: number; count: number }>();
+      const floorSeries: Record<string, { bucket: number; value: number }[]> = {};
+      for (const row of floors.results || []) {
+        (floorSeries[row.market] ||= []).push({ bucket: row.bucket, value: Number(row.value) });
+      }
+      const salesBuckets = new Map((salesSeries.results || []).map((row) => [row.bucket, Number(row.count)]));
       return json({
         period, sales: stats?.cnt ?? 0, volume_gram: Math.round(stats?.vol ?? 0),
         avg_sale_gram: Number((stats?.avg_p ?? 0).toFixed(1)), new_listings: listingCount?.cnt ?? 0,
+        bucket_count: bucketCount, floor_series: floorSeries,
+        sales_series: Array.from({ length: bucketCount }, (_, bucket) => ({ bucket, count: salesBuckets.get(bucket) || 0 })),
       });
     }
     if (path === '/api/valuate' && request.method === 'GET') {
@@ -370,54 +416,174 @@ export default {
       if (!parsed) return json({ error: 'Неверный формат ссылки. Пример: t.me/nft/PlushPepe-123' }, 400);
       const item: any = await fetchGift(parsed.slug, parsed.number);
       if (!item) return json({ error: 'Подарок не найден на t.me/nft' }, 404);
-      const offers = (await marketFloors(env, [item])).get(`${item.collection}|${item.model}`) || [];
-      const seen = (await env.DB.prepare(
-        `SELECT market, MIN(price_gram) AS price FROM listings
-         WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 86400 GROUP BY market`,
-      ).bind(item.collection, item.model).all<{ market: string; price: number }>()).results;
+      const offers = (await marketFloors(env, [item], { persistCache: false })).get(`${item.collection}|${item.model}`) || [];
+      let seen: { market: string; price: number }[] = [];
+      let collectedFloors: { market: string; price: number }[] = [];
+      let marketPrices: { market: string; model: number; collection: number }[] = [];
+      try {
+        seen = (await env.DB.prepare(
+          `SELECT market, MIN(price_gram) AS price FROM listings
+           WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 86400 GROUP BY market`,
+        ).bind(item.collection, item.model).all<{ market: string; price: number }>()).results;
+      } catch (error) {
+        console.error('valuation listing cache unavailable', String(error));
+      }
+      try {
+        collectedFloors = (await env.DB.prepare(
+          `SELECT market, price_gram AS price FROM model_market_floors
+           WHERE collection = ? AND model = ? AND updated_at > unixepoch() - 86400`,
+        ).bind(item.collection, item.model).all<{ market: string; price: number }>()).results;
+      } catch (error) {
+        console.error('valuation collector floor cache unavailable', String(error));
+      }
       const floors: Record<string, number> = {};
-      for (const o of [...seen, ...offers]) floors[o.market] = Math.min(floors[o.market] ?? Infinity, o.price);
-      const marketPrices = (await env.DB.prepare(
-        `SELECT market, MIN(model_floor) AS model, MIN(collection_floor) AS collection
-         FROM listings WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 604800
-         GROUP BY market`,
-      ).bind(item.collection, item.model).all<{ market: string; model: number; collection: number }>()).results;
-      const values = Object.values(floors);
-      const q = await quote(env, item);
+      for (const o of [...seen, ...collectedFloors, ...offers]) floors[o.market] = Math.min(floors[o.market] ?? Infinity, o.price);
+      try {
+        marketPrices = (await env.DB.prepare(
+          `SELECT market, MIN(model_floor) AS model, MIN(collection_floor) AS collection
+           FROM listings WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 604800
+           GROUP BY market`,
+        ).bind(item.collection, item.model).all<{ market: string; model: number; collection: number }>()).results;
+      } catch (error) {
+        console.error('valuation market price cache unavailable', String(error));
+      }
+      let q: Awaited<ReturnType<typeof quote>> = null;
+      try { q = await quote(env, item); }
+      catch (error) { console.error('valuation estimate unavailable', String(error)); }
       if (q) Object.assign(floors, q.floors);
       const estimate = q ? Math.round(q.price * 100) / 100 : 0;
+      const onlineEstimate = Object.values(floors).length
+        ? Object.values(floors).reduce((sum, price) => sum + price, 0) / Object.values(floors).length
+        : 0;
+      const finalEstimate = estimate || Math.round(onlineEstimate * 100) / 100;
       const stars = (gram: number) => Math.round(gram * Number(env.GRAM_TO_STARS || '48.3'));
       const n = parsed.number;
       const nice = n <= 100 || /^(\d)\1{2,}$/.test(String(n)) || n % 1000 === 0;
-      const value = q ? q.price * (nice ? 1.15 : 1) : 0;
+      const value = finalEstimate ? finalEstimate * (nice ? 1.15 : 1) : 0;
       const g = (x: number) => `${x.toFixed(2)} GRAM · ⭐️ ${stars(x)}`;
-      const factors = q ? [
+      const factors = finalEstimate ? [
         `Примерная цена: ${g(value)}`,
         nice ? `Красивый номер #${n}: добавлено 15% (условно)` : '',
         `Выставлять на продажу: ${g(value * 0.99)}`,
         `Окуп, если купить дешевле: ${g(value * 0.92)}`,
-        `Самый дешёвый такой лот: ${g(q.cheapest)}`,
-        `Совпадение: ${q.level} · ${Object.keys(q.floors).join(', ')}`,
+        `Самый дешёвый такой лот: ${g(q?.cheapest ?? Math.min(...Object.values(floors)))}`,
+        q ? `Совпадение: ${q.level} · ${Object.keys(q.floors).join(', ')}` : 'Оценка по доступным ценам маркетов',
       ].filter(Boolean) : ['Не удалось найти цену: нет активных лотов даже по коллекции'];
-      const verdict = item.price_gram != null
-        ? evaluate(item.price_gram, item.market || 'telegram', await salesLast7d(env, item.collection, item.model), estimate || null, env as any)
-        : undefined;
-      return json({ item, floors, factors, estimate, market_prices: marketPrices, ...(verdict ? { verdict } : {}) });
+      let verdict;
+      let salesCount7d = 0;
+      try { salesCount7d = (await salesLast7d(env, item.collection, item.model)).length; }
+      catch (error) { console.error('valuation demand unavailable', String(error)); }
+      if (item.price_gram != null) {
+        try {
+          const sales = await salesLast7d(env, item.collection, item.model);
+          verdict = evaluate(item.price_gram, item.market || 'telegram', sales, finalEstimate || null, env as any);
+        } catch (error) { console.error('valuation sales unavailable', String(error)); }
+      }
+      return json({
+        item, floors, factors, estimate: finalEstimate, market_prices: marketPrices,
+        demand: { sales_7d: salesCount7d },
+        prices_available: Object.keys(floors).length > 0,
+        ...(verdict ? { verdict } : {}),
+      });
+    }
+    const viewMatch = path.match(/^\/api\/listings\/([^/]+)\/view$/);
+    if (viewMatch && request.method === 'POST') {
+      const listingId = decodeURIComponent(viewMatch[1]);
+      const listing = await env.DB.prepare('SELECT id FROM listings WHERE id = ?').bind(listingId).first();
+      if (!listing) return json({ error: 'Лот не найден' }, 404);
+      await env.DB.prepare('INSERT OR IGNORE INTO listing_views (listing_id, user_id, viewed_at) VALUES (?, ?, unixepoch())')
+        .bind(listingId, user.id).run();
+      const count = await env.DB.prepare('SELECT COUNT(*) AS count FROM listing_views WHERE listing_id = ?')
+        .bind(listingId).first<{ count: number }>();
+      return json({ ok: true, views_count: count?.count ?? 0 });
     }
     if (path === '/api/profile' && request.method === 'GET') {
       const filters = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM filters WHERE user_id = ? OR user_id = 0')
         .bind(user.id).first<{ cnt: number }>();
       const finds = await env.DB.prepare('SELECT COUNT(*) AS cnt FROM sent_alerts WHERE user_id = ?')
         .bind(user.id).first<{ cnt: number }>();
-      const recentFinds = await env.DB.prepare(
-        `SELECT l.*, a.reason, a.sent_at FROM sent_alerts a JOIN listings l ON l.id = a.listing_id
-         WHERE a.user_id = ? ORDER BY a.sent_at DESC LIMIT 20`,
-      ).bind(user.id).all();
+      const current = await env.DB.prepare('SELECT tier, expires_at, updated_at FROM subscriptions WHERE user_id = ?')
+        .bind(user.id).first<{ tier: number; expires_at: number | null; updated_at: number | null }>();
+      const tier = subscriptionTier(current);
       return json({
         user,
         stats: { found: finds?.cnt ?? 0, filters: filters?.cnt ?? 0, markets: 4 },
-        recent_finds: recentFinds.results || [],
+        subscription: {
+          tier,
+          name: ['Free', 'Plus', 'PRO'][tier - 1],
+          expires_at: tier === 1 ? null : current?.expires_at ?? null,
+        },
+        limits: {
+          notifications: tier >= 2,
+          monochrome: tier >= 3,
+          fast_hunt: tier >= 3,
+          refresh_multiplier: tier >= 3 ? 3 : 1,
+        },
+        is_owner: isOwner(env, user.id),
       });
+    }
+    if (path === '/api/subscription/test' && request.method === 'POST') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const body = await request.json() as { tier?: unknown; duration_days?: unknown };
+      const tier = Number(body.tier);
+      const duration = validDuration(body.duration_days);
+      if (![1, 2, 3].includes(tier) || (tier > 1 && !duration)) {
+        return json({ error: 'Укажите тариф 1–3 и срок от 1 до 3650 дней' }, 400);
+      }
+      await env.DB.prepare(
+        `INSERT INTO subscriptions (user_id, tier, expires_at, updated_at)
+         VALUES (?, ?, ?, unixepoch())
+         ON CONFLICT(user_id) DO UPDATE SET tier = excluded.tier,
+           expires_at = excluded.expires_at, updated_at = unixepoch()`,
+      ).bind(user.id, tier, tier === 1 ? null : Math.floor(Date.now() / 1000) + duration! * 86400).run();
+      return json({ ok: true, tier, duration_days: tier === 1 ? null : duration });
+    }
+    if (path === '/api/keys/create' && request.method === 'POST') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const body = await request.json() as { tier?: unknown; duration_days?: unknown };
+      const tier = Number(body.tier);
+      const duration = validDuration(body.duration_days);
+      if (![2, 3].includes(tier) || !duration) return json({ error: 'Укажите тариф Plus/PRO и срок от 1 до 3650 дней' }, 400);
+      const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+      const bytes = crypto.getRandomValues(new Uint8Array(12));
+      const raw = Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join('');
+      const code = `PRO-${raw.slice(0, 4)}-${raw.slice(4, 8)}-${raw.slice(8, 12)}`;
+      await env.DB.prepare(
+        'INSERT INTO license_keys (code, tier, duration_days, created_by, created_at) VALUES (?, ?, ?, ?, unixepoch())',
+      ).bind(code, tier, duration, user.id).run();
+      return json({ ok: true, key: { code, tier, duration_days: duration } });
+    }
+    if (path === '/api/keys' && request.method === 'GET') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const rows = await env.DB.prepare(
+        'SELECT code, tier, duration_days, used_by, used_at, created_at FROM license_keys WHERE created_by = ? ORDER BY created_at DESC LIMIT 20',
+      ).bind(user.id).all();
+      return json({ items: rows.results || [] });
+    }
+    if (path === '/api/keys/redeem' && request.method === 'POST') {
+      const body = await request.json() as { code?: unknown };
+      const code = String(body.code || '').trim().toUpperCase();
+      if (!/^PRO-[A-Z2-9]{4}(?:-[A-Z2-9]{4}){2}$/.test(code)) {
+        return json({ error: 'Введите ключ в формате PRO-XXXX-XXXX-XXXX' }, 400);
+      }
+      const results = await env.DB.batch([
+        env.DB.prepare(
+          'UPDATE license_keys SET used_by = ?, used_at = unixepoch() WHERE code = ? AND used_by IS NULL RETURNING tier, duration_days',
+        ).bind(user.id, code),
+        env.DB.prepare(
+          `INSERT INTO subscriptions (user_id, tier, expires_at, updated_at)
+           SELECT ?, tier, unixepoch() + duration_days * 86400, unixepoch()
+           FROM license_keys WHERE code = ? AND used_by = ? AND changes() = 1
+           ON CONFLICT(user_id) DO UPDATE SET tier = excluded.tier,
+             expires_at = excluded.expires_at,
+             updated_at = unixepoch()`,
+        ).bind(user.id, code, user.id),
+      ]);
+      const redeemed = results[0].results?.[0] as { tier: number; duration_days: number } | undefined;
+      if (!redeemed) return json({ error: 'Ключ недействителен или уже использован' }, 400);
+      const current = await env.DB.prepare('SELECT expires_at FROM subscriptions WHERE user_id = ?')
+        .bind(user.id).first<{ expires_at: number }>();
+      return json({ ok: true, tier: redeemed.tier, expires_at: current?.expires_at ?? null });
     }
     return json({ error: 'Not found' }, 404);
     } catch (error) {

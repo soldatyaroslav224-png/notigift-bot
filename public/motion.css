@@ -1,0 +1,76 @@
+:root {
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.gift-card {
+  animation: card-in 360ms var(--motion-ease) both;
+  animation-delay: calc(min(var(--card-index, 0), 8) * 28ms);
+}
+
+.tab-panel.active {
+  animation: tab-in 220ms var(--motion-ease) both;
+}
+
+.modal:not(.hidden) {
+  animation: veil-in 180ms ease-out both;
+}
+
+.modal:not(.hidden) .sheet {
+  animation: sheet-in 360ms var(--motion-ease) both;
+}
+
+.vpick {
+  animation: screen-in 360ms var(--motion-ease) both;
+}
+
+.button, .pill, .icon-btn, .close-btn, .nav-btn, .buy-btn, .vdone {
+  transition: transform 160ms var(--motion-ease), opacity 180ms ease, background-color 180ms ease;
+}
+
+button:active, .buy-btn:active, .find:active {
+  transform: scale(.97);
+}
+
+#splash {
+  transition: opacity 450ms var(--motion-ease), visibility 0s linear 450ms;
+}
+
+#feedList.loading:empty::before {
+  content: "";
+  display: block;
+  height: 190px;
+  border-radius: 18px;
+  background: linear-gradient(100deg, var(--surface) 30%, var(--surface2) 48%, var(--surface) 66%);
+  background-size: 220% 100%;
+  animation: shimmer 1.25s linear infinite;
+}
+
+.loading-sheen {
+  background: linear-gradient(100deg, var(--surface) 30%, var(--surface2) 48%, var(--surface) 66%);
+  background-size: 220% 100%;
+  animation: shimmer 1.25s linear infinite;
+}
+
+@keyframes card-in {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tab-in {
+  from { opacity: .35; transform: translateY(3px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes veil-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes sheet-in { from { opacity: .7; transform: translateY(32px) scale(.99); } to { opacity: 1; transform: translateY(0) scale(1); } }
+@keyframes screen-in { from { opacity: .7; transform: translateY(14px); } to { opacity: 1; transform: translateY(0); } }
+@keyframes shimmer { to { background-position: -220% 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: .01ms !important;
+  }
+}

@@ -2,7 +2,6 @@
 import type { Env } from './auth';
 
 export async function chat(env: Env, userId: number, name: string, text: string | null) {
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, user_id INTEGER, name TEXT, text TEXT, at INTEGER)').run();
   if (text !== null) {
     const clean = text.trim().slice(0, 300);
     const last = await env.DB.prepare('SELECT MAX(at) AS at FROM chat WHERE user_id = ?').bind(userId).first<{ at: number }>();

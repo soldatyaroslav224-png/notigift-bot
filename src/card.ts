@@ -78,5 +78,5 @@ export async function sendListingCard(env: Env, chatId: number, l: any, filterNa
   ].filter(Boolean);
   return sendCard(env.BOT_TOKEN.trim(), chatId, lines.join('\n'), giftImageUrl(l.collection, l.gift_number), {
     buyUrl, openUrl: l.tg_url || buildTgNftUrl(l.collection, l.gift_number),
-  });
+  }, l.notification_image);
 }

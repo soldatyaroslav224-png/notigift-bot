@@ -27,6 +27,10 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
 const fmt = (value, digits = 2) => Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: digits });
+const missingImage = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="18" fill="#22252b"/><path d="M25 86l23-26 16 17 12-13 20 22H25z" fill="#5b6470"/><circle cx="43" cy="39" r="9" fill="#5b6470"/></svg>')}`;
+window.bindImageFallback = (root) => root.querySelectorAll('img').forEach((image) => {
+  image.addEventListener('error', () => { image.src = missingImage; }, { once: true });
+});
 
 async function apiFetch(path, opts = {}) {
   const cleanPath = path.startsWith('/') ? path : `/${path}`;
@@ -72,6 +76,7 @@ if (['feed', 'filters', 'analytics', 'profile'].includes(selectedTab)) switchTab
 async function loadFeed() {
   const query = new URLSearchParams({ market: state.market || 'all', sort: state.sort, q: state.query });
   const list = document.getElementById('feedList');
+  list.classList.add('loading');
   try {
     const data = await apiFetch(`/api/feed?${query}`);
     if (data.rates) state.rates = data.rates;
@@ -79,7 +84,7 @@ async function loadFeed() {
     renderFeed(data.items || []);
   } catch (error) {
     list.textContent = `Не удалось загрузить ленту: ${error.message}`;
-  }
+  } finally { list.classList.remove('loading'); }
 }
 function renderMarketStatuses(markets) {
   const status = document.getElementById('marketStatuses');
@@ -128,11 +133,13 @@ function renderFeed(items) {
     return `<article class="gift-card">
       <div class="gift-top"><div class="gift-thumb">${image}</div><div class="gift-meta">
         <div class="gift-title-row"><span class="gift-name">${escapeHtml(item.collection)} ${state.card.number ? `<span class="gift-num">#${escapeHtml(item.gift_number)}</span>` : ''}</span><span class="market-tag">${escapeHtml(labels[item.market] || item.market)}</span></div>
+        <div class="card-view-count" aria-label="Просмотры"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></svg>${Number(item.views_count) || 0}</div>
         <div class="listing-age">${age}</div>
         <div class="gift-traits">${escapeHtml(item.model)} · ${escapeHtml(item.backdrop)} · ${escapeHtml(item.pattern)}</div>
         <div class="gift-price-row"><div><div class="price-main">${localStorage.getItem('unit') === 'stars' ? `${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} <span class="price-unit">⭐️</span>` : `${fmt(item.price_gram)} <span class="price-unit">GRAM</span>`}</div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
       </div></div>${floor}${verdict?.kind === 'okup' ? `<div class="verdict-strip good"><b>${verdictTitle}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}</article>`;
   }).join('');
+  window.bindImageFallback(list);
 }
 document.getElementById('feedList').addEventListener('click', (event) => {
   const link = event.target.closest('a.buy-btn');
@@ -145,10 +152,12 @@ document.querySelectorAll('#feedMarkets .pill').forEach((pill) => pill.addEventL
   document.querySelectorAll('#feedMarkets .pill').forEach((item) => item.classList.remove('active'));
   pill.classList.add('active');
   state.market = pill.dataset.market;
+  window.resetFeedPagination?.();
   loadFeed();
 }));
 document.getElementById('feedSearch').addEventListener('input', (event) => {
   state.query = event.target.value;
+  window.resetFeedPagination?.();
   loadFeed();
 });
 const sorts = [['newest', 'Сначала новые'], ['discount', 'Самые выгодные'], ['price_asc', 'Сначала дешевле'], ['price_desc', 'Сначала дороже']];
@@ -156,6 +165,7 @@ let sortIndex = 0;
 document.getElementById('btnSort').addEventListener('click', () => {
   sortIndex = (sortIndex + 1) % sorts.length;
   [state.sort, document.getElementById('sortLabel').textContent] = sorts[sortIndex];
+  window.resetFeedPagination?.();
   loadFeed();
 });
 document.getElementById('btnSync').addEventListener('click', async () => {
@@ -340,7 +350,37 @@ async function loadAnalytics(period) {
     document.getElementById('kpiVol').textContent = Number(data.volume_gram || 0).toLocaleString('ru-RU');
     document.getElementById('kpiAvg').textContent = fmt(data.avg_sale_gram, 1);
     document.getElementById('kpiNew').textContent = Number(data.new_listings || 0).toLocaleString('ru-RU');
+    renderAnalyticsCharts(data);
   } catch (error) { document.getElementById('kpiSales').textContent = error.message; }
+}
+function renderAnalyticsCharts(data) {
+  const colors = { mrkt: '#21c98b', portals: '#67a8ff', telegram: '#e5b64a', fragment: '#aa8af4' };
+  const floorRoot = document.getElementById('floorChart');
+  const count = Math.max(1, Number(data.bucket_count) || 1);
+  const series = data.floor_series || {};
+  const points = Object.values(series).flat();
+  const min = points.length ? Math.min(...points.map((point) => point.value)) : 0;
+  const max = Math.max(...points.map((point) => point.value), min + 1);
+  const pathFor = (values) => values.map((point, index) => {
+    const x = 8 + (point.bucket / Math.max(1, count - 1)) * 284;
+    const y = 110 - ((point.value - min) / Math.max(1, max - min)) * 96;
+    return `${index ? 'L' : 'M'}${x.toFixed(1)} ${y.toFixed(1)}`;
+  }).join(' ');
+  const lines = Object.entries(series).filter(([, values]) => values.length).map(([market, values]) =>
+    `<path d="${pathFor(values.sort((a, b) => a.bucket - b.bucket))}" fill="none" stroke="${colors[market] || '#aaa'}" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+  const legend = Object.entries(series).filter(([, values]) => values.length)
+    .map(([market]) => `<span><i style="background:${colors[market] || '#aaa'}"></i>${escapeHtml(labels[market] || market)}</span>`).join('');
+  floorRoot.innerHTML = points.length
+    ? `<svg viewBox="0 0 300 120" role="img" aria-label="Флоры по маркетам"><path class="chart-gridline" d="M8 14H292M8 62H292M8 110H292"/>${lines}</svg><div class="chart-legend">${legend}</div>`
+    : '<small>Пока недостаточно данных о флорах</small>';
+  const sales = (data.sales_series || []).map((point) => Number(point.count) || 0);
+  const salesMax = Math.max(1, ...sales);
+  document.getElementById('salesChart').innerHTML = `<svg viewBox="0 0 300 120" role="img" aria-label="Количество продаж">${sales.map((value, index) => {
+    const width = Math.max(2, 280 / sales.length - 2);
+    const x = 10 + index * (280 / sales.length);
+    const height = value ? 92 * value / salesMax : 1;
+    return `<rect x="${x.toFixed(1)}" y="${(108 - height).toFixed(1)}" width="${width.toFixed(1)}" height="${height.toFixed(1)}" rx="2" fill="var(--accent)"/>`;
+  }).join('')}</svg><small>${sales.reduce((total, value) => total + value, 0).toLocaleString('ru-RU')} продаж за период</small>`;
 }
 document.querySelectorAll('#analyticsPeriod .pill').forEach((pill) => pill.addEventListener('click', () => {
   document.querySelectorAll('#analyticsPeriod .pill').forEach((item) => item.classList.remove('active'));
@@ -370,22 +410,15 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
       ${row('Модель', g.model, g.model_rarity)}${row('Фон', g.backdrop, g.backdrop_rarity)}${row('Узор', g.pattern, g.pattern_rarity)}
       <b>Цены по маркетам</b><table class="market-prices"><thead><tr><th>Маркет</th><th>Модель</th><th>Коллекция</th></tr></thead><tbody>${marketRows || '<tr><td colspan="3">Нет данных</td></tr>'}</tbody></table>
       ${verdict}</div>`;
+    window.bindImageFallback(output);
   } catch (error) { output.textContent = error.message; }
 });
 async function loadProfile() {
   try {
     const data = await apiFetch('/api/profile');
-    const name = data.user?.username || data.user?.first_name || 'notigiftbot';
-    document.getElementById('profileName').textContent = name;
-    document.getElementById('profileAvatar').textContent = name[0].toUpperCase();
-    document.getElementById('statFound').textContent = data.stats?.found ?? 0;
-    document.getElementById('statFilters').textContent = data.stats?.filters ?? 0;
-    document.getElementById('statMarkets').textContent = data.stats?.markets ?? 4;
-    const finds = data.recent_finds || [];
-    document.getElementById('recentFinds').innerHTML = finds.length
-      ? finds.map((item) => `<a class="card find" href="${escapeHtml(item.buy_url)}" target="_blank" rel="noopener"><img src="${escapeHtml(giftPhoto(item))}" alt="" loading="lazy"><b>${escapeHtml(item.collection)} #${escapeHtml(item.gift_number)}</b><span>${fmt(item.price_gram)} GRAM · ${escapeHtml(labels[item.market] || item.market)}</span></a>`).join('')
-      : 'Пока нет отправленных алертов.';
-  } catch (error) { document.getElementById('recentFinds').textContent = error.message; }
+    if (window.renderProfile) await window.renderProfile(data);
+    else window.pendingProfileData = data;
+  } catch (error) { document.getElementById('profileExpiry').textContent = error.message; }
 }
 
 document.getElementById('btnCardSettings').addEventListener('click', () => document.getElementById('modalCardView').classList.remove('hidden'));
@@ -423,7 +456,17 @@ document.getElementById('fOkupOnly').addEventListener('change', (event) => {
 
 document.getElementById('optUnit').value = localStorage.getItem('unit') || 'gram';
 
+let feedRefreshTimer;
+window.setFeedRefreshRate = (tier) => {
+  clearInterval(feedRefreshTimer);
+  const interval = Number(tier) >= 3 ? 10_000 / 3 : 10_000;
+  document.getElementById('feedMessage').textContent = Number(tier) >= 3
+    ? 'PRO · обновление ленты в 3 раза чаще'
+    : 'Обновляется каждые 10 секунд';
+  feedRefreshTimer = setInterval(() => {
+    if (document.getElementById('tab-feed').classList.contains('active')) loadFeed();
+  }, interval);
+};
+window.setFeedRefreshRate(1);
+loadProfile();
 loadFeed();
-setInterval(() => {
-  if (document.getElementById('tab-feed').classList.contains('active')) loadFeed();
-}, 10_000);

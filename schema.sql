@@ -35,6 +35,19 @@ CREATE TABLE IF NOT EXISTS model_floors (
   updated_at INTEGER DEFAULT (unixepoch()),
   PRIMARY KEY (collection, model)
 );
+CREATE TABLE IF NOT EXISTS floor_cache (
+  key TEXT PRIMARY KEY,
+  data TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS model_market_floors (
+  collection TEXT NOT NULL,
+  model TEXT NOT NULL,
+  market TEXT NOT NULL CHECK (market IN ('telegram', 'mrkt', 'portals', 'fragment', 'tonnel')),
+  price_gram REAL NOT NULL,
+  updated_at INTEGER NOT NULL,
+  PRIMARY KEY (collection, model, market)
+);
 
 CREATE TABLE IF NOT EXISTS filters (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -98,3 +111,37 @@ CREATE TABLE IF NOT EXISTS sales (
   price_gram REAL NOT NULL,
   sold_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS subscriptions (
+  user_id INTEGER PRIMARY KEY,
+  tier INTEGER NOT NULL DEFAULT 1,
+  expires_at INTEGER,
+  updated_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS license_keys (
+  code TEXT PRIMARY KEY,
+  tier INTEGER NOT NULL,
+  duration_days INTEGER NOT NULL,
+  created_by INTEGER,
+  used_by INTEGER,
+  used_at INTEGER,
+  created_at INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS listing_views (
+  listing_id TEXT NOT NULL,
+  user_id INTEGER NOT NULL,
+  viewed_at INTEGER NOT NULL,
+  PRIMARY KEY (listing_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_listing_views_listing_id ON listing_views(listing_id);
+
+CREATE TABLE IF NOT EXISTS chat (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER,
+  name TEXT,
+  text TEXT,
+  at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_chat_user_at ON chat(user_id, at DESC);

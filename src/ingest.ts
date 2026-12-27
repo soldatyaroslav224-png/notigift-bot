@@ -64,7 +64,7 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   }
 
   const mono = await loadMono(env);
-  for (const i of items) i.is_monochrome = mono.keys.has(`${i.collection}|${i.model}|${i.backdrop}`.toLowerCase());
+  for (const i of items) i.is_monochrome = mono.keys.has(`${i.collection}|${i.model}|${i.backdrop}`.toLowerCase().trim());
 
   // сначала новые лоты, чтобы им точно достался настоящий флор
   const real = await marketFloors(env, [...items].sort((a, b) => Number(seen.has(a.id!)) - Number(seen.has(b.id!))));
@@ -89,13 +89,48 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
 
   const data = JSON.stringify(items.map((i: any) => Object.fromEntries(COLS.map((c) => [c,
     c === 'is_monochrome' ? (i[c] ? 1 : 0) : i[c] ?? (c.endsWith('rarity') ? 0 : '')]))));
+  const marketFloorsByKey = new Map<string, { collection: string; model: string; market: string; price: number }>();
+  for (const item of items) {
+    for (const [market, rawPrice] of Object.entries(item.floors || {})) {
+      const price = Number(rawPrice);
+      if (!['telegram', 'mrkt', 'portals', 'fragment', 'tonnel'].includes(market) || !Number.isFinite(price) || price <= 0) continue;
+      const key = `${item.collection}\u0000${item.model}\u0000${market}`;
+      const current = marketFloorsByKey.get(key);
+      if (!current || price < current.price) {
+        marketFloorsByKey.set(key, { collection: item.collection, model: item.model, market, price });
+      }
+    }
+  }
+  if (marketFloorsByKey.size) {
+    await env.DB.prepare(
+      `INSERT INTO model_market_floors (collection, model, market, price_gram, updated_at)
+       SELECT json_extract(value,'$.collection'), json_extract(value,'$.model'),
+         json_extract(value,'$.market'), json_extract(value,'$.price'), unixepoch()
+       FROM json_each(?) WHERE true
+       ON CONFLICT(collection, model, market) DO UPDATE SET
+         price_gram = excluded.price_gram, updated_at = excluded.updated_at
+       WHERE excluded.price_gram != model_market_floors.price_gram`,
+    ).bind(JSON.stringify([...marketFloorsByKey.values()])).run();
+  }
   await env.DB.prepare(
     `INSERT INTO listings (${COLS.join(',')})
      SELECT ${COLS.map((c) => `json_extract(value,'$.${c}')`).join(',')} FROM json_each(?) WHERE true
      ON CONFLICT(id) DO UPDATE SET model=excluded.model, model_rarity=excluded.model_rarity,
        backdrop=excluded.backdrop, backdrop_rarity=excluded.backdrop_rarity, pattern=excluded.pattern,
        pattern_rarity=excluded.pattern_rarity, image_url=excluded.image_url, price_gram=excluded.price_gram, model_floor=excluded.model_floor,
-       collection_floor=excluded.collection_floor, buy_url=excluded.buy_url, is_monochrome=excluded.is_monochrome`,
+       collection_floor=excluded.collection_floor, buy_url=excluded.buy_url, is_monochrome=excluded.is_monochrome
+     WHERE excluded.price_gram != listings.price_gram
+       OR excluded.model_floor != listings.model_floor
+       OR excluded.is_monochrome != listings.is_monochrome
+       OR excluded.model != listings.model
+       OR excluded.model_rarity != listings.model_rarity
+       OR excluded.backdrop != listings.backdrop
+       OR excluded.backdrop_rarity != listings.backdrop_rarity
+       OR excluded.pattern != listings.pattern
+       OR excluded.pattern_rarity != listings.pattern_rarity
+       OR excluded.collection_floor != listings.collection_floor
+       OR excluded.image_url != listings.image_url
+       OR excluded.buy_url != listings.buy_url`,
   ).bind(data).run();
 
   const filters = (await env.DB.prepare('SELECT * FROM filters WHERE enabled = 1').all<FilterRow>()).results;
@@ -103,6 +138,13 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     "SELECT listing_id || ':' || user_id AS k FROM sent_alerts WHERE listing_id IN (SELECT value FROM json_each(?))",
   ).bind(ids).all<{ k: string }>()).results.map((r) => r.k));
   const users = getAllowedUserIds(env);
+  const tiers = new Map<number, number>();
+  for (const user of users) {
+    const subscription = await env.DB.prepare('SELECT tier, expires_at FROM subscriptions WHERE user_id = ?')
+      .bind(user).first<{ tier: number; expires_at: number | null }>();
+    const expired = subscription?.expires_at != null && subscription.expires_at <= now;
+    tiers.set(user, expired ? 1 : Number(subscription?.tier) || 1);
+  }
   const log: unknown[] = [];
   let alerted = 0;
   let failures = 0;
@@ -110,11 +152,13 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     // только свежие: новый лот или впервые увиденный меньше 10 минут назад
     if (seen.has(i.id!) && now - seen.get(i.id!)! > 600) continue;
     for (const user of users) {
+      if ((tiers.get(user) || 1) === 1) continue;
       if (alerted + failures >= MAX_ALERTS) break;
       if (sent.has(`${i.id}:${user}`)) continue;
       let filter: FilterRow | undefined;
       for (const candidate of filters) {
         if ((candidate.user_id !== 0 && candidate.user_id !== user) || !matchesFilter(i, candidate).ok) continue;
+        if ((tiers.get(user) || 1) < 3 && candidate.monochrome_mode !== 'any') continue;
         // фильтры окупа требуют прибыль после комиссий и переноса, а не только цену ниже флора
         const need = candidate.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL
           ? Number((env as any).OKUP_MIN_PCT || 3) : candidate.min_below_floor_pct;

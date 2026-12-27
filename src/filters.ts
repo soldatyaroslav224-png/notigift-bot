@@ -19,6 +19,8 @@ export interface ListingInput {
   floor_is_baseline?: boolean;
   is_monochrome?: boolean | number;
   image_url?: string;
+  notification_image?: string;
+  floors?: Record<string, number>;
   buy_url?: string;
   tg_url?: string;
   listed_at?: number;

@@ -1,15 +1,20 @@
 """Парсер NotiGift для ПК: Telegram Market, MRKT, Portals (лоты) + Tonnel (только цены).
-Запуск:  pip install telethon==1.46.0 curl_cffi tonnelmp==1.2   затем   python collector/collector.py
+Запуск:  pip install telethon==1.46.0 curl_cffi tonnelmp==1.2 pillow   затем   python collector/collector.py
 При первом запуске спросит api_id, api_hash, INGEST_SECRET, телефон и код, и всё сохранит в collector/.env.
 collector/.env даёт полный доступ к вашему Telegram: никому не отправляйте и не коммитьте.
 Fragment по-прежнему собирает сам Worker."""
 import asyncio, os, time
+import base64, io
 from pathlib import Path
 from urllib.parse import unquote
 from curl_cffi import requests
 from telethon import TelegramClient, functions, types, utils
 from telethon.sessions import StringSession
 from tonnelmp import getGifts
+try:
+    from PIL import Image, ImageDraw, ImageFont
+except ImportError:
+    Image = ImageDraw = ImageFont = None
 
 ENV = Path(__file__).with_name(".env")
 cfg = dict(l.split("=", 1) for l in ENV.read_text().splitlines() if "=" in l) if ENV.exists() else {}
@@ -107,6 +112,7 @@ async def mrkt_post(path, body):
 
 
 async def mrkt():
+    await asyncio.sleep(0.8)
     out = []
     query = {"ordering": None, "lowToHigh": False}
     try:
@@ -189,7 +195,7 @@ async def floor_tonnel(name, model, num):
 
 async def floors(item):
     key = (item["collection"], item["model"])
-    if key in floor_cache and time.time() - floor_cache[key][1] < 300:
+    if key in floor_cache and time.time() - floor_cache[key][1] < 600:
         return floor_cache[key][0]
     result = {}
     for market, source in (("portals", floor_portals), ("mrkt", floor_mrkt),
@@ -206,6 +212,64 @@ async def floors(item):
             print(f"  цены {market}: {'пауза ' + str(code) if code in (403, 410, 429) else str(error)[:80]}")
     floor_cache[key] = (result, time.time())
     return result
+
+
+def notification_card(item):
+    if Image is None:
+        return None
+    try:
+        image_url = item.get("image_url") or (
+            "https://nft.fragment.com/gift/"
+            + "".join(c for c in item["collection"] if c.isalnum()).lower()
+            + f"-{item['gift_number']}.medium.jpg"
+        )
+        response = requests.get(image_url, impersonate="chrome", timeout=12)
+        if response.status_code >= 400:
+            return None
+        canvas = Image.new("RGB", (920, 360), "#11162d")
+        draw = ImageDraw.Draw(canvas)
+        gift = Image.open(io.BytesIO(response.content)).convert("RGB")
+        gift.thumbnail((316, 316), Image.Resampling.LANCZOS)
+        photo = Image.new("RGB", (316, 316), "#202746")
+        photo.paste(gift, ((316 - gift.width) // 2, (316 - gift.height) // 2))
+        mask = Image.new("L", (316, 316), 0)
+        ImageDraw.Draw(mask).rounded_rectangle((0, 0, 315, 315), radius=28, fill=255)
+        canvas.paste(photo, (22, 22), mask)
+        font_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
+        bold_path = "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"
+        def font(size, bold=False):
+            try:
+                return ImageFont.truetype(bold_path if bold else font_path, size)
+            except OSError:
+                return ImageFont.load_default()
+        floors = [float(value) for value in (item.get("floors") or {}).values() if float(value) > 0]
+        floor = min(floors) if floors else 0
+        okup = floor > item["price_gram"]
+        draw.text((366, 34), "NotiGift", font=font(20, True), fill="#6de2bd")
+        draw.rounded_rectangle((366, 72, 524, 108), radius=15, fill="#7c5c25" if okup else "#273553")
+        draw.text((380, 80), "ОКУП" if okup else "НОВЫЙ ЛОТ", font=font(17, True), fill="#ffe18b" if okup else "#d7e4ff")
+        draw.text((366, 125), f"{item['collection']} #{item['gift_number']}", font=font(23, True), fill="#f3f5ff")
+        traits = f"Модель {item['model']} · {item.get('model_rarity', 0)}%"
+        draw.text((366, 165), traits[:62], font=font(15), fill="#c6ccdd")
+        traits = f"Фон {item['backdrop']} · {item.get('backdrop_rarity', 0)}%"
+        draw.text((366, 190), traits[:62], font=font(15), fill="#c6ccdd")
+        traits = f"Узор {item['pattern']} · {item.get('pattern_rarity', 0)}%"
+        draw.text((366, 215), traits[:62], font=font(15), fill="#c6ccdd")
+        price = float(item["price_gram"])
+        draw.text((366, 250), f"{price:,.2f} GRAM".replace(",", " "), font=font(29, True), fill="#f3c76a")
+        usd = price * float(cfg.get("GRAM_TO_USD", "0.72"))
+        stars = round(price * float(cfg.get("GRAM_TO_STARS", "48.3")))
+        draw.text((366, 294), f"≈ ${usd:,.2f} · ★ {stars:,}".replace(",", " "), font=font(16), fill="#e1e5f1")
+        draw.rounded_rectangle((705, 26, 892, 62), radius=16, fill="#273553")
+        draw.text((719, 34), str(item["market"]).upper(), font=font(15, True), fill="#d7e4ff")
+        if floor:
+            draw.text((705, 82), f"Флор модели {floor:.2f}", font=font(14), fill="#9ea8c0")
+        buffer = io.BytesIO()
+        canvas.save(buffer, format="PNG", optimize=True)
+        return "data:image/png;base64," + base64.b64encode(buffer.getvalue()).decode("ascii")
+    except Exception as error:
+        print("  PNG карточка:", type(error).__name__, str(error)[:100])
+        return None
 
 
 async def sales_info(item):
@@ -245,10 +309,11 @@ async def main():
             try:
                 found = await source()
                 new = [x for x in found if x["id"] not in seen]
-                batch = new[:8]  # у каждой площадки свой лимит за круг
+                batch = new[:5]  # у каждой площадки свой лимит за круг
                 for item in batch:
                     item["floors"] = await floors(item)
                     item["sales"] = await sales_info(item)
+                    item["notification_image"] = await asyncio.to_thread(notification_card, item)
                 if batch:
                     r = await asyncio.to_thread(requests.post, f"{url}/api/ingest", json={"listings": batch},
                                                 headers={"X-Ingest-Secret": secret}, timeout=60)
