@@ -1,12 +1,12 @@
 // Весь приём лотов делает несколько запросов к D1 на пачку, а не на каждый лот
 // (бесплатный тариф: 50 запросов на один запуск Worker).
 import { getAllowedUserIds, type Env } from './auth';
-import { salesLast7d, sendListingCard } from './card';
+import { sendListingCard } from './card';
 import { matchesFilter, OKUP_ONLY_FILTER_SENTINEL, type FilterRow, type ListingInput } from './filters';
 import { fetchGift } from './gift';
 import { marketFloors } from './floors';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
-import { evaluate } from './profit';
+import { flip, realMarket } from './flip';
 
 const MAX_ALERTS = 10;
 const COLS = ['id', 'market', 'collection', 'gift_number', 'model', 'model_rarity', 'backdrop', 'backdrop_rarity',
@@ -20,6 +20,7 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const id = r.id || `${r.market}-${r.collection.replace(/\s+/g, '').toLowerCase()}-${r.gift_number}`;
     byId.set(id, {
       ...r, id,
+      market: realMarket(r.market, buildBuyUrl(r.market, r.collection, r.gift_number, r.buy_url)) as ListingInput['market'],
       buy_url: buildBuyUrl(r.market, r.collection, r.gift_number, r.buy_url),
       tg_url: r.tg_url || buildTgNftUrl(r.collection, r.gift_number),
       image_url: r.image_url || `https://nft.fragment.com/gift/${r.collection.replace(/[^a-zA-Z0-9]/g, '').toLowerCase()}-${r.gift_number}.medium.jpg`,
@@ -81,6 +82,7 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const source = given.length ? given : offers.map((o) => ({ market: o.market, price_gram: o.price }));
     for (const p of source) floors[`floor_${p.market}`] = Math.min(floors[`floor_${p.market}`] ?? Infinity, p.price_gram);
     const values = Object.values(floors);
+    (i as any).floors = Object.fromEntries(Object.entries(floors).map(([k, v]) => [k.slice(6), v]));
     i.model_floor = (values.length ? Math.min(...values) : 0);
     i.floor_is_baseline = !i.model_floor;
     i.collection_floor = 0;
@@ -106,7 +108,6 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   const log: unknown[] = [];
   let alerted = 0;
   let failures = 0;
-  const salesCache = new Map<string, number[]>();
   for (const i of items) {
     // только свежие: новый лот или впервые увиденный меньше 10 минут назад
     if (seen.has(i.id!) && now - seen.get(i.id!)! > 600) continue;
@@ -116,13 +117,12 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
       let filter: FilterRow | undefined;
       for (const candidate of filters) {
         if ((candidate.user_id !== 0 && candidate.user_id !== user) || !matchesFilter(i, candidate).ok) continue;
-        if (candidate.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL) {
-          const key = `${i.collection}\u0000${i.model}`;
-          if (!salesCache.has(key)) salesCache.set(key, await salesLast7d(env, i.collection, i.model));
-          const verdict = evaluate(i.price_gram, i.market, salesCache.get(key)!, i.model_floor || null, env as any);
-          // пока нет истории продаж: окуп = минимум на 5% ниже флора модели
-          const belowFloor = verdict.target === null && !!i.model_floor && i.price_gram <= i.model_floor * 0.95;
-          if (verdict.kind !== 'okup' && !belowFloor) continue;
+        // фильтры окупа требуют прибыль после комиссий и переноса, а не только цену ниже флора
+        const need = candidate.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL
+          ? Number((env as any).OKUP_MIN_PCT || 3) : candidate.min_below_floor_pct;
+        if (need > 0) {
+          const result = flip(env, realMarket(i.market, i.buy_url), i.price_gram, (i as any).floors);
+          if (!result || result.profit <= 0 || result.pct < need) continue;
         }
         filter = candidate;
         break;

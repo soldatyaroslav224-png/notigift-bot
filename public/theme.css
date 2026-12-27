@@ -32,3 +32,23 @@ html[data-theme="market"] { --bg:#121212; --surface:#1d1d1d; --surface2:#2a2a2a;
 .chat-list { flex:1; overflow-y:auto; } .chat-list p { margin:0 0 8px; padding:10px 12px; border-radius:16px; background:#1d1d24; overflow-wrap:anywhere; }
 #splash img { position:absolute; width:72px; height:72px; border-radius:20px; box-shadow:0 14px 30px #0009; animation:float 1.8s ease-in-out infinite alternate; }
 #analyticsPeriod, label.switch-row:has(#fOkupOnly) { display:none; }
+
+/* ровные кнопки фильтров */
+.seg { display:grid; grid-template-columns:repeat(auto-fit,minmax(104px,1fr)); }
+.seg button, .view-toggle, .pill { display:flex; align-items:center; justify-content:center; text-align:center; line-height:1.15; padding:8px 10px; }
+.card label:not(.switch-row) { display:flex; flex-direction:column; align-items:stretch; gap:6px; }
+.switch-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.input { width:100%; min-height:46px; }
+
+/* тестовые темы */
+[data-theme="t1"] { --a:#22d3ee; --b:#3b82f6; --base:#101216; }
+[data-theme="t2"] { --a:#a855f7; --b:#ec4899; --base:#08070a; }
+[data-theme="t3"] { --a:#10b981; --b:#a3e635; --base:#10161a; }
+[data-theme="t4"] { --a:#f59e0b; --b:#fde047; --base:#121110; }
+[data-theme="t5"] { --a:#2dd4bf; --b:#38bdf8; --base:#0e0f24; }
+[data-theme^="t"] { --bg:var(--base); --surface:#17191f; --surface2:#20232b; --border:#2b2f39; --accent:var(--a); --blue:var(--b); --grad:linear-gradient(135deg,var(--a),var(--b)); }
+[data-theme^="t"] body, [data-theme^="t"] #splash, [data-theme^="t"] .vpick { background:radial-gradient(circle at 50% -10%,color-mix(in srgb,var(--a) 22%,var(--base)),var(--base) 55%) fixed; }
+[data-theme^="t"] .card, [data-theme^="t"] .gift-card, [data-theme^="t"] .vtile { background:linear-gradient(160deg,var(--surface2),var(--surface)); border:1px solid var(--border); border-radius:20px; }
+[data-theme^="t"] .button.primary, [data-theme^="t"] .buy-btn, [data-theme^="t"] .seg button.on, [data-theme^="t"] .vdone, [data-theme^="t"] .chat-fab { background:var(--grad); color:#08090c; box-shadow:0 6px 18px color-mix(in srgb,var(--a) 35%,transparent); }
+[data-theme^="t"] .bottom-nav { background:#101218f2; border-top:1px solid var(--border); }
+[data-theme^="t"] .nav-btn.active, [data-theme^="t"] .price-main { color:var(--a); }

@@ -20,3 +20,10 @@
     avatar.replaceChildren(img);
   }
 })();
+
+// выбор темы живёт в профиле
+(() => {
+  const row = document.getElementById('optTheme')?.closest('label');
+  const profile = document.querySelector('.avatar')?.closest('.screen, section');
+  if (row && profile) { row.classList.add('card'); profile.append(row); }
+})();

@@ -16,7 +16,7 @@ async function mrkt(env: Env, collection: string, f: Filter): Promise<number[]> 
   if (!env.MRKT_TOKEN) return [];
   const res = await fetch('https://api.tgmrkt.io/api/v1/gifts/saling', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json', Authorization: env.MRKT_TOKEN },
+    headers: { 'Content-Type': 'application/json', Authorization: env.MRKT_TOKEN, Referer: 'https://cdn.tgmrkt.io/' },
     body: JSON.stringify({
       collectionNames: [collection], modelNames: f.model ? [f.model] : [], backdropNames: f.backdrop ? [f.backdrop] : [],
       symbolNames: f.pattern ? [f.pattern] : [], ordering: 'Price', lowToHigh: true, count: 3, cursor: '',
