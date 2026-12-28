@@ -4,7 +4,6 @@ import { flip, MARKET_NAMES, realMarket } from './flip';
 import { giftImageUrl, sendCard } from './notify';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 import { marketFloors } from './floors';
-import { quote } from './price';
 
 const WEEK = 7 * 86400;
 
@@ -37,50 +36,47 @@ export function rates(env: Env) {
 
 const esc = (s: unknown) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const gram = (n: number) => n.toLocaleString('ru-RU', { maximumFractionDigits: 2 });
+const rarity = (value: number) => Number(Number(value || 0).toFixed(2));
 
 export async function sendListingCard(env: Env, chatId: number, l: any, filterName: string): Promise<boolean> {
   const r = rates(env);
   const buyUrl = buildBuyUrl(l.market, l.collection, l.gift_number, l.buy_url);
   const market = realMarket(l.market, buyUrl);
   const floors: Record<string, number> = l.floors || (l.model_floor ? { [market]: l.model_floor } : {});
-  const f = flip(env, market, l.price_gram, floors);
   const offers = (await marketFloors(env, [l], { persistCache: false }))
     .get(`${l.collection}|${l.model}`) || [];
   const fair = await fairPrice(env, { ...l, floors, offers });
-  const rareBackdrop = (Number(l.backdrop_rarity) > 0 && Number(l.backdrop_rarity) <= 1.5)
-    || /black|onyx/i.test(l.backdrop);
-  const black = /black|onyx/i.test(l.backdrop);
-  const backdropQuote = rareBackdrop
-    ? await quote(env, l).catch((error) => { console.error('rare backdrop estimate', String(error)); return null; })
-    : null;
-  const ratio = f ? l.price_gram / f.floor : 0;
-  const head = !f ? '🆕 <b>НОВЫЙ ЛОТ</b> · сравнить пока не с чем'
-    : f.profit > 0 && f.pct >= 3 ? `🟢 <b>ОКУП +${gram(f.profit)} GRAM (+${f.pct.toFixed(0)}%) чистыми</b>`
-      : ratio >= 2 ? `🔴 <b>ДОРОЖЕ в ${ratio.toFixed(2)} раза</b>`
-        : ratio > 1.03 ? `🔴 <b>ДОРОЖЕ на ${((ratio - 1) * 100).toFixed(0)}%</b>` : '🟡 <b>ОКОЛО ФЛОРА</b> · после комиссий без прибыли';
-  const trait = (title: string, name: string, rarity: number) => `${title}: <b>${esc(name)}</b>${rarity ? ` · ${rarity}%` : ''}`;
+  const monoFloors = fair?.monochrome_assessed
+    ? Object.fromEntries(fair.markets)
+    : floors;
+  const f = flip(env, market, l.price_gram, monoFloors);
+  const ratio = f ? l.price_gram / f.floor : 1;
+  const head = f && f.profit > 0 && f.pct >= 3 ? `🟢 <b>ОКУП +${gram(f.profit)} GRAM (+${f.pct.toFixed(0)}%)</b>`
+    : !f || ratio <= 1.03 ? '🟡 <b>Около флора</b>'
+      : ratio >= 2 ? `🔴 <b>Дороже в ${ratio.toFixed(2)}x</b>`
+        : `🔴 <b>Дороже на ${((ratio - 1) * 100).toFixed(0)}%</b>`;
+  const marketPrices = fair?.monochrome_assessed ? fair.markets : Object.entries(floors);
+  const abbreviations: Record<string, string> = { telegram: 'TG', portals: 'Portals', fragment: 'Frag', mrkt: 'MRKT', tonnel: 'Tonnel' };
+  const marketLine = ['telegram', 'portals', 'fragment', 'mrkt', 'tonnel'].map((name) => {
+    const price = marketPrices.find(([marketName]) => marketName === name)?.[1];
+    return `${abbreviations[name]} ${price ? gram(Number(price)) : '—'}`;
+  }).join(' · ');
+  const floorLabel = f
+    ? `Флор модели: ${gram(f.floor)} GRAM (${MARKET_NAMES[f.sellMarket] || esc(f.sellMarket)})`
+    : 'Флор модели: нет данных';
+  const transferLabel = f?.transferStars ? ` · перенос ${f.transferStars} ⭐️` : ' · без переноса';
+  const totalFee = f ? (1 - (1 - f.buyFee) * (1 - f.sellFee)) * 100 : 0;
+  const feeLabel = f ? `Комиссия ${totalFee.toFixed(0)}%${transferLabel}` : 'Комиссия — · без переноса';
+  const trait = (title: string, name: string, chance: number) =>
+    `${title}: ${esc(name)} · ${rarity(chance)}%`;
   const lines = [
     head,
-    f && ratio < 0.5 ? '⚠️ Подозрительно дёшево: проверьте атрибуты перед покупкой' : '',
-    f && f.entries.length === 1 ? '⚠️ Мало данных: цена только с 1 площадки' : '',
     `<b>${esc(l.collection)} #${l.gift_number}</b> · ${MARKET_NAMES[market] || esc(market)}`,
-    `💎 <b>${gram(l.price_gram)} GRAM</b> · $${gram(l.price_gram * r.usd)} · ⭐️ ${Math.round(l.price_gram * r.stars)}`,
-    fair ? `📉 Минимум модели: <b>${gram(fair.model_floor)} GRAM</b>` : '',
-    fair ? `📐 Справедливая цена модели: <b>${gram(fair.fair_price)} GRAM</b>` : '',
-    backdropQuote?.backdrop_assessed
-      ? `🎨 С учётом фона ${esc(l.backdrop)}: <b>${gram(backdropQuote.fair_price)} GRAM</b> (точные лоты)`
-      : backdropQuote?.backdrop_estimated
-        ? `🎨 С учётом фона ${esc(l.backdrop)}: оценка <b>${gram(backdropQuote.fair_price)} GRAM</b>`
-        : '',
-    f ? `📍 Самый низкий лот: <b>${gram(f.floor)} GRAM</b> (${MARKET_NAMES[f.sellMarket]})` : '',
-    f && f.entries.length > 1 ? f.entries.map(([m, p]) => `${MARKET_NAMES[m] || m} ${gram(p)}`).join(' · ') : '',
-    f ? `💸 Комиссия продажи ${(f.sellFee * 100).toFixed(1)}%${f.transferStars ? ` · перенос ${f.transferStars} ⭐️` : ''}` : '',
-    ' ',
-    trait('Модель', l.model, l.model_rarity),
-    trait('Фон', l.backdrop, l.backdrop_rarity),
-    trait('Узор', l.pattern, l.pattern_rarity),
-    l.is_monochrome ? '⚫️ <b>Монохром</b>' : black ? '🖤 Чёрный фон' : '',
-    `🎯 ${esc(filterName)}${f ? ' · цены не старше 10 мин' : ''}`,
+    `💎 ${gram(l.price_gram)} GRAM · $${gram(l.price_gram * r.usd)} · ⭐️ ${Math.round(l.price_gram * r.stars)}`,
+    `<blockquote>${floorLabel}\n${marketLine}\n${feeLabel}</blockquote>`,
+    `<blockquote>${trait('Модель', l.model, l.model_rarity)}\n${trait('Фон', l.backdrop, l.backdrop_rarity)}\n${trait('Узор', l.pattern, l.pattern_rarity)}${l.is_monochrome ? '\n⚫️ Монохром' : ''}</blockquote>`,
+    l.is_monochrome && fair?.monochrome_insufficient ? 'Оценка по монохрому: мало данных' : '',
+    `🎯 ${esc(filterName)}`,
   ].filter(Boolean);
   return sendCard(env.BOT_TOKEN.trim(), chatId, lines.join('\n'), giftImageUrl(l.collection, l.gift_number), {
     buyUrl, openUrl: l.tg_url || buildTgNftUrl(l.collection, l.gift_number),

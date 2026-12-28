@@ -631,6 +631,33 @@ export default {
       ).bind(user.id, tier, tier === 1 ? null : Math.floor(Date.now() / 1000) + duration! * 86400).run();
       return json({ ok: true, tier, duration_days: tier === 1 ? null : duration });
     }
+    if (path === '/api/admin/subscription' && request.method === 'POST') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const body = await request.json() as { user_id?: unknown; tier?: unknown; duration_days?: unknown };
+      const targetId = Number(body.user_id);
+      const tier = Number(body.tier);
+      const duration = validDuration(body.duration_days);
+      if (!Number.isSafeInteger(targetId) || targetId <= 0 || ![1, 2, 3].includes(tier)
+        || (tier > 1 && !duration)) {
+        return json({ error: 'Укажите корректный Telegram ID, тариф 1–3 и срок от 1 до 3650 дней' }, 400);
+      }
+      await env.DB.prepare(
+        `INSERT INTO subscriptions (user_id, tier, expires_at, updated_at)
+         VALUES (?, ?, ?, unixepoch())
+         ON CONFLICT(user_id) DO UPDATE SET tier = excluded.tier,
+           expires_at = excluded.expires_at, updated_at = unixepoch()`,
+      ).bind(targetId, tier, tier === 1 ? null : Math.floor(Date.now() / 1000) + duration! * 86400).run();
+      return json({ ok: true, user_id: targetId, tier, duration_days: tier === 1 ? null : duration });
+    }
+    if (path === '/api/admin/users' && request.method === 'GET') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const rows = await env.DB.prepare(
+        `SELECT user_id, tier, expires_at FROM subscriptions
+         WHERE tier > 1 AND (expires_at IS NULL OR expires_at > unixepoch())
+         ORDER BY tier DESC, expires_at ASC LIMIT 200`,
+      ).all();
+      return json({ items: rows.results || [] });
+    }
     if (path === '/api/keys/create' && request.method === 'POST') {
       if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
       const body = await request.json() as { tier?: unknown; duration_days?: unknown };
@@ -649,9 +676,19 @@ export default {
     if (path === '/api/keys' && request.method === 'GET') {
       if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
       const rows = await env.DB.prepare(
-        'SELECT code, tier, duration_days, used_by, used_at, created_at FROM license_keys WHERE created_by = ? ORDER BY created_at DESC LIMIT 20',
+        'SELECT code, tier, duration_days, used_by, used_at, created_at, revoked_at FROM license_keys WHERE created_by = ? ORDER BY created_at DESC LIMIT 100',
       ).bind(user.id).all();
       return json({ items: rows.results || [] });
+    }
+    const keyMatch = path.match(/^\/api\/keys\/([^/]+)$/);
+    if (keyMatch && request.method === 'DELETE') {
+      if (!isOwner(env, user.id)) return json({ error: 'forbidden' }, 403);
+      const code = decodeURIComponent(keyMatch[1]).toUpperCase();
+      const result = await env.DB.prepare(
+        'UPDATE license_keys SET revoked_at = unixepoch() WHERE code = ? AND created_by = ? AND revoked_at IS NULL',
+      ).bind(code, user.id).run();
+      if (!result.meta.changes) return json({ error: 'Ключ не найден или уже отозван' }, 404);
+      return json({ ok: true });
     }
     if (path === '/api/keys/redeem' && request.method === 'POST') {
       const body = await request.json() as { code?: unknown };
@@ -661,7 +698,7 @@ export default {
       }
       const results = await env.DB.batch([
         env.DB.prepare(
-          'UPDATE license_keys SET used_by = ?, used_at = unixepoch() WHERE code = ? AND used_by IS NULL RETURNING tier, duration_days',
+          'UPDATE license_keys SET used_by = ?, used_at = unixepoch() WHERE code = ? AND used_by IS NULL AND revoked_at IS NULL RETURNING tier, duration_days',
         ).bind(user.id, code),
         env.DB.prepare(
           `INSERT INTO subscriptions (user_id, tier, expires_at, updated_at)

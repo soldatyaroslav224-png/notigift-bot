@@ -36,6 +36,7 @@
 
 - Fragment опрашивается Worker по cron раз в три минуты; для ограничения набора коллекций задайте `FRAGMENT_COLLECTIONS` в виде списка slug через запятую.
 - Для MRKT и Portals укажите соответствующие Cloudflare secrets. Источники могут менять API и требовать обновления парсеров.
+- Если MRKT отвечает `HTTP 404` для `gifts/saling`, за минуту найдите актуальный endpoint: откройте MRKT в браузере, нажмите `F12` → `Network` → `Fetch/XHR`, обновите маркет и отфильтруйте запросы по `gift` или `sal`. Откройте запрос со списком продаваемых подарков и скопируйте его Request URL. Впишите полный URL в `MRKT_SALE_ENDPOINT` в `collector/.env` и задайте ту же переменную в Cloudflare Worker (Settings → Variables and Secrets), затем перезапустите коллектор и задеплойте Worker. Используется POST с прежним телом фильтра; при изменении структуры запроса потребуется адаптировать парсер.
 - Telegram Market требует MTProto-коллектор. Внешний коллектор может отправлять подготовленные listings на `POST /api/ingest`, передав `X-Ingest-Secret`. `collector/ingest_example.py` показывает форму запроса; получение данных с маркетов намеренно не входит в пример.
 
 Для локальной разработки используйте `npm run db:init:local` и `npm run dev`. Настройки D1 и секреты для локальной среды задаются через Wrangler.
@@ -44,6 +45,6 @@
 
 - Mini App API принимает только Telegram `initData`, проверенную HMAC подписью бота.
 - `/api/ingest` требует `INGEST_SECRET`; webhook следует задавать только для собственного бота.
-- После изменения `schema.sql` примените миграцию к D1: `npx wrangler d1 execute notigift-db --remote --file=./schema.sql`.
-- Профиль использует `/api/profile`, `/api/keys`, `/api/keys/create`, `/api/keys/redeem` и `/api/subscription/test`; просмотр лота учитывается через `/api/listings/:id/view`.
+- После изменения `schema.sql` примените его к D1: `npx wrangler d1 execute notigift-db --remote --file=./schema.sql`. Для существующей базы с ключами один раз добавьте столбец отзыва: `npx wrangler d1 execute notigift-db --remote --file=./migrations/0001_revoked_license_keys.sql`.
+- Профиль использует `/api/profile`, `/api/keys`, `/api/keys/create`, `/api/keys/redeem`, `DELETE /api/keys/:code`, `/api/admin/subscription`, `/api/admin/users` и `/api/subscription/test`; все административные операции проверяют Telegram ID из `ALLOWED_USER_IDS`. Просмотр лота учитывается через `/api/listings/:id/view`.
 - Не отправляйте токен BotFather или другие секреты в чат, коммиты или клиентский код. Если секрет случайно опубликован, немедленно отзовите его у провайдера.

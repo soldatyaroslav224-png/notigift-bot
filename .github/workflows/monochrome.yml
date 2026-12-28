@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ['.github/workflows/monochrome.yml', 'scripts/monochrome.py']
+    paths: ['.github/workflows/monochrome.yml', 'scripts/monochrome.py', 'scripts/monochrome_overrides.json']
   schedule: [{ cron: '0 4 * * 1' }]
 permissions:
   contents: write

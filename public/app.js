@@ -27,6 +27,7 @@ const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (char) => 
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
 }[char]));
 const fmt = (value, digits = 2) => Number(value || 0).toLocaleString('ru-RU', { maximumFractionDigits: digits });
+const roundedRarity = (value) => Number(Number(value || 0).toFixed(2));
 const missingImage = `data:image/svg+xml,${encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120"><rect width="120" height="120" rx="18" fill="#22252b"/><path d="M25 86l23-26 16 17 12-13 20 22H25z" fill="#5b6470"/><circle cx="43" cy="39" r="9" fill="#5b6470"/></svg>')}`;
 window.bindImageFallback = (root) => root.querySelectorAll('img').forEach((image) => {
   image.addEventListener('error', () => { image.src = missingImage; }, { once: true });
@@ -67,11 +68,12 @@ function switchTab(name) {
   document.querySelectorAll('.nav-btn').forEach((button) => button.classList.toggle('active', button.dataset.tab === name));
   if (name === 'filters') loadFilters();
   if (name === 'analytics') loadAnalytics('24h');
+  if (name === 'chat') window.loadChat?.();
   if (name === 'profile') loadProfile();
 }
 document.querySelectorAll('.nav-btn').forEach((button) => button.addEventListener('click', () => switchTab(button.dataset.tab)));
 const selectedTab = new URLSearchParams(location.search).get('tab');
-if (['feed', 'filters', 'analytics', 'profile'].includes(selectedTab)) switchTab(selectedTab);
+if (['feed', 'filters', 'analytics', 'chat', 'profile'].includes(selectedTab)) switchTab(selectedTab);
 
 async function loadFeed() {
   const query = new URLSearchParams({ market: state.market || 'all', sort: state.sort, q: state.query });
@@ -244,7 +246,7 @@ function renderPickerOptions() {
     const collectionFloor = field === 'collections' && state.collectionFloors[value]
       ? ` · флор ${fmt(state.collectionFloors[value])} GRAM`
       : '';
-    button.textContent = `${selected ? '☑' : '□'}  ${value}${state.chances[value] ? ` · ${state.chances[value]}%` : ''}${collectionFloor}`;
+    button.textContent = `${selected ? '☑' : '□'}  ${value}${state.chances[value] ? ` · ${roundedRarity(state.chances[value])}%` : ''}${collectionFloor}`;
     button.addEventListener('click', () => {
       const current = state.filterSelections[field];
       state.filterSelections[field] = selected
@@ -396,7 +398,7 @@ document.getElementById('btnValuate').addEventListener('click', async () => {
     const data = await apiFetch(`/api/valuate?link=${encodeURIComponent(document.getElementById('valuateInput').value.trim())}`);
     if (data.error) { output.textContent = data.error; return; }
     const g = data.item;
-    const row = (title, value, chance) => `<div class="row"><span>${title}</span><b>${escapeHtml(value)}${chance ? ` · ${chance}%` : ''}</b></div>`;
+    const row = (title, value, chance) => `<div class="row"><span>${title}</span><b>${escapeHtml(value)}${chance ? ` · ${roundedRarity(chance)}%` : ''}</b></div>`;
     const estimate = Number(data.estimate || 0);
     setTimeout(() => { if (data.factors?.length) output.insertAdjacentHTML('beforeend', `<div class="card">${data.factors.map((line) => escapeHtml(line)).join('<br>')}</div>`); }, 0);
     const conversion = estimate > 0

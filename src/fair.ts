@@ -1,6 +1,7 @@
 // Справедливая цена использует несколько нижних лотов; минимум остаётся отдельной метрикой.
 import type { Env } from './auth';
 import { median } from './profit';
+import { quoteMonochrome } from './price';
 
 type Offer = { id: string; market: string; price: number; backdrop?: string };
 type ListingPrice = { id: string; market: string; model: string; backdrop: string; pattern: string; price_gram: number };
@@ -22,6 +23,7 @@ function fairSamples(offers: Offer[]) {
     model_floor: valid.length ? Math.min(...valid.map((offer) => offer.price)) : 0,
     fair_price: marketPrices.length ? median(marketPrices) : 0,
     markets: [...grouped].map(([market, prices]) => [market, median(prices)] as [string, number]),
+    market_floors: [...grouped].map(([market, prices]) => [market, Math.min(...prices)] as [string, number]),
   };
 }
 
@@ -36,6 +38,7 @@ export async function fairPrice(
     pattern?: string;
     offers?: Offer[];
     floors?: Record<string, number>;
+    is_monochrome?: boolean | number;
   },
 ) {
   const rows = (await env.DB.prepare(
@@ -55,11 +58,57 @@ export async function fairPrice(
 
   const offers = [...byId.values()];
   const base = fairSamples(offers);
+
+  if (Boolean(item.is_monochrome)) {
+    const exactRows = rows
+      .filter((row) => row.backdrop === item.backdrop && row.id !== item.id)
+      .map((row) => ({ id: row.id, market: row.market, price: Number(row.price_gram), backdrop: row.backdrop }));
+    const exactOffers = new Map<string, Offer>(exactRows.map((offer) => [offer.id, offer]));
+    for (const offer of item.offers || []) {
+      if (offer.id !== item.id && offer.backdrop === item.backdrop && offer.price > 0) exactOffers.set(offer.id, offer);
+    }
+    const liveQuote = await quoteMonochrome(env, item);
+    for (const offer of liveQuote?.offers || []) {
+      exactOffers.set(offer.id, { ...offer, backdrop: item.backdrop });
+    }
+    const exactSamples = [...exactOffers.values()];
+    if (exactSamples.length >= 2) {
+      const exact = fairSamples(exactSamples);
+      return {
+        price: exact.fair_price,
+        fair_price: exact.fair_price,
+        model_floor: base.model_floor || exact.model_floor,
+        backdrop_floor: exact.model_floor,
+        base: base.fair_price,
+        backdropK: 1,
+        patternK: 1,
+        backdrop_assessed: true,
+        backdrop_estimated: false,
+        monochrome_assessed: true,
+        monochrome_insufficient: false,
+        markets: exact.market_floors,
+      };
+    }
+    return {
+      price: base.fair_price,
+      fair_price: base.fair_price,
+      model_floor: base.model_floor,
+      backdrop_floor: 0,
+      base: base.fair_price,
+      backdropK: 1,
+      patternK: 1,
+      backdrop_assessed: false,
+      backdrop_estimated: false,
+      monochrome_assessed: false,
+      monochrome_insufficient: true,
+      markets: base.markets,
+    };
+  }
   if (!base.model_floor) return null;
 
   const rareBackdrop = (Number(item.backdrop_rarity) > 0 && Number(item.backdrop_rarity) <= 1.5)
     || /black|onyx/i.test(item.backdrop);
-  let exact = { model_floor: 0, fair_price: 0, markets: [] as [string, number][] };
+  let exact = { model_floor: 0, fair_price: 0, markets: [] as [string, number][], market_floors: [] as [string, number][] };
   let backdrop_assessed = false;
   let backdrop_estimated = false;
   let backdropK = 1;
@@ -95,6 +144,8 @@ export async function fairPrice(
     patternK,
     backdrop_assessed,
     backdrop_estimated,
+    monochrome_assessed: false,
+    monochrome_insufficient: false,
     markets: backdrop_assessed ? exact.markets : base.markets,
   };
 }

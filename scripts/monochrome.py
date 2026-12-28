@@ -8,8 +8,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 API = "https://api.changes.tg"
-DELTA_E_LIMIT = 26
-MODEL_CLUSTER_RADIUS = 18
+DELTA_E_LIMIT = 23
+MODEL_CLUSTER_RADIUS = 12
 q = lambda s: urllib.parse.quote(s, safe="")
 
 
@@ -49,35 +49,31 @@ def dominant_model_tone(pixels):
     if not pixels:
         return None
 
-    # Quantized LAB bins keep the dominant-color search bounded for a full model image.
-    step = 4
+    step = 8
     bins = {}
     for pixel in pixels:
         key = tuple(round(channel / step) for channel in pixel)
         bins[key] = bins.get(key, 0) + 1
-
-    radius_bins = math.ceil(MODEL_CLUSTER_RADIUS / step)
-    best_key, best_count = None, 0
-    for key in bins:
-        count = 0
-        for dl in range(-radius_bins, radius_bins + 1):
-            for da in range(-radius_bins, radius_bins + 1):
-                for db in range(-radius_bins, radius_bins + 1):
-                    neighbor = (key[0] + dl, key[1] + da, key[2] + db)
-                    if neighbor not in bins:
-                        continue
-                    center = tuple(part * step for part in neighbor)
-                    if delta_e(tuple(part * step for part in key), center) <= MODEL_CLUSTER_RADIUS:
-                        count += bins[neighbor]
-        if count > best_count:
-            best_key, best_count = key, count
-
+    best_key = max(bins, key=bins.get)
     center = tuple(part * step for part in best_key)
     cluster = [pixel for pixel in pixels if delta_e(pixel, center) <= MODEL_CLUSTER_RADIUS]
     share = len(cluster) / len(pixels)
-    if share < 0.45:
+    if share < 0.30:
         return None
     return median_lab(cluster), share
+
+
+def is_neutral_lab(lab):
+    return math.hypot(lab[1], lab[2]) <= 9
+
+
+def override_matches(overrides, collection, model, backdrop):
+    values = (collection.casefold(), model.casefold(), backdrop.casefold())
+    return any(
+        len(parts := entry.split("|")) == 3
+        and all(part == "*" or part == value for part, value in zip(parts, values))
+        for entry in overrides
+    )
 
 
 def backdrop_lab(backdrop):
@@ -98,7 +94,13 @@ def backdrop_lab(backdrop):
 
 
 def match(model, backdrop):
-    return bool(model and backdrop and delta_e(model[0], backdrop) <= DELTA_E_LIMIT)
+    if not model or not backdrop:
+        return False
+    # A monochrome model must not match a saturated backdrop merely because its
+    # luminance happens to be similar.
+    if model[2] and not is_neutral_lab(backdrop):
+        return False
+    return delta_e(model[0], backdrop) <= DELTA_E_LIMIT
 
 
 def pair_key(collection, model, backdrop):
@@ -127,12 +129,18 @@ def model_tone(gift, name):
         from PIL import Image
         image = Image.open(io.BytesIO(get(f"/model/{q(gift)}/{q(name)}.png?size=128"))).convert("RGBA")
         image = image.resize((32, 32))
-        pixels = []
+        pixels, neutral_pixels = [], 0
         for r, g, b, alpha in image.getdata():
-            if alpha <= 200 or max(r, g, b) / 255 > 0.96 or max(r, g, b) / 255 < 0.08:
+            value = max(r, g, b) / 255
+            if alpha <= 200 or value > 0.95 or value < 0.10:
                 continue
+            if value and (max(r, g, b) - min(r, g, b)) / max(r, g, b) <= 0.12:
+                neutral_pixels += 1
             pixels.append(rgb_to_lab((r, g, b)))
-        return name, dominant_model_tone(pixels)
+        tone = dominant_model_tone(pixels)
+        if tone:
+            return name, (tone[0], tone[1], neutral_pixels / len(pixels) >= 0.70)
+        return name, None
     except Exception as error:
         print("skip", gift, name, error)
         return name, None
@@ -163,9 +171,10 @@ def main():
                     hits = []
                     for backdrop_name, backdrop in backs:
                         key = pair_key(gift, name, backdrop_name)
-                        if key in deny:
+                        denied = override_matches(deny, gift, name, backdrop_name)
+                        if denied:
                             continue
-                        allowed = key in allow
+                        allowed = override_matches(allow, gift, name, backdrop_name)
                         is_match = allowed or match(tone, backdrop)
                         if is_match:
                             hits.append(backdrop_name)
@@ -210,6 +219,8 @@ def main():
         raise SystemExit(f"Ожидаемые монохромы не прошли ΔE-порог: {failed_examples}")
     for collection, model in nonmono_examples[:2]:
         print(f"Контрольная модель без совпадений: {collection} | {model}: false")
+    for entry in sorted(deny):
+        print(f"Запрет монохрома (override): {entry}")
 
 
 if __name__ == "__main__":

@@ -126,7 +126,8 @@ CREATE TABLE IF NOT EXISTS license_keys (
   created_by INTEGER,
   used_by INTEGER,
   used_at INTEGER,
-  created_at INTEGER
+  created_at INTEGER,
+  revoked_at INTEGER
 );
 
 CREATE TABLE IF NOT EXISTS listing_views (

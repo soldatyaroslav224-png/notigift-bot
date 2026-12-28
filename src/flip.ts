@@ -26,5 +26,5 @@ export function flip(env: Env, buyMarket: string, price: number, floors: Record<
   const sellFee = feeFor(sellMarket, vars);
   const cost = price * (1 + buyFee) + transfer;
   const profit = floor * 0.99 * (1 - sellFee) - cost;
-  return { floor, sellMarket, sellFee, transferStars, profit, pct: (profit / cost) * 100, entries };
+  return { floor, sellMarket, buyFee, sellFee, transferStars, profit, pct: (profit / cost) * 100, entries };
 }

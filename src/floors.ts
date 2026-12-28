@@ -46,7 +46,7 @@ async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
   }
   if (env.MRKT_TOKEN) {
     try {
-      const res = await fetch('https://api.tgmrkt.io/api/v1/gifts/saling', {
+      const res = await fetch(env.MRKT_SALE_ENDPOINT || 'https://api.tgmrkt.io/api/v1/gifts/saling', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: env.MRKT_TOKEN, Referer: 'https://cdn.tgmrkt.io/' },
         body: JSON.stringify({

@@ -25,7 +25,7 @@ const LEVELS: [string, (keyof Filter)[]][] = [
 
 async function mrkt(env: Env, collection: string, f: Filter): Promise<MarketOffer[]> {
   if (!env.MRKT_TOKEN) return [];
-  const res = await fetch('https://api.tgmrkt.io/api/v1/gifts/saling', {
+  const res = await fetch(env.MRKT_SALE_ENDPOINT || 'https://api.tgmrkt.io/api/v1/gifts/saling', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Authorization: env.MRKT_TOKEN, Referer: 'https://cdn.tgmrkt.io/' },
     body: JSON.stringify({
@@ -38,6 +38,32 @@ async function mrkt(env: Env, collection: string, f: Filter): Promise<MarketOffe
     id: `mrkt-${gift.id}`, market: 'mrkt', price: Number(gift.salePrice) / 1e9,
     number: Number(gift.number || gift.giftNumber || 0) || undefined,
   })).filter((offer: MarketOffer) => offer.price > 0);
+}
+
+export async function quoteMonochrome(
+  env: Env,
+  item: { id?: string; gift_number?: number; collection: string; model: string; backdrop: string },
+) {
+  const filter = { model: item.model, backdrop: item.backdrop };
+  const [mrktOffers, portalsOffers, fragmentOffers, listings] = await Promise.all([
+    mrkt(env, item.collection, filter).catch((error) => { console.error('mrkt monochrome quote', String(error)); return []; }),
+    portals(env, item.collection, filter).catch((error) => { console.error('portals monochrome quote', String(error)); return []; }),
+    fragmentLots(item.collection, filter).then((lots) => lots.map((lot) => ({
+      id: lot.id, market: 'fragment', price: lot.price, number: lot.number,
+    }))).catch((error) => { console.error('fragment monochrome quote', String(error)); return []; }),
+    env.DB.prepare(
+      `SELECT id, market, price_gram AS price, gift_number AS number FROM listings
+       WHERE collection = ? AND model = ? AND backdrop = ? AND listed_at > unixepoch() - 3600
+         AND id != ? AND (? = 0 OR gift_number != ?) ORDER BY price_gram ASC LIMIT 100`,
+    ).bind(item.collection, item.model, item.backdrop, item.id || '', item.gift_number || 0, item.gift_number || 0)
+      .all<MarketOffer>(),
+  ]);
+  const offers = [...new Map(
+    [...mrktOffers, ...portalsOffers, ...fragmentOffers, ...(listings.results || [])]
+      .filter((offer) => offer.id !== item.id && !(offer.number && offer.number === item.gift_number))
+      .map((offer) => [offer.id, offer]),
+  ).values()];
+  return offers.length >= 2 ? { offers } : null;
 }
 
 async function portals(env: Env, collection: string, f: Filter): Promise<MarketOffer[]> {

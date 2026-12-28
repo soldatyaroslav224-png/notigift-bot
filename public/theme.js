@@ -4,7 +4,6 @@
   const themes = new Set([...select.options].map((option) => option.value));
   const setWinterDecor = (enabled) => {
     document.getElementById('winterGarland')?.remove();
-    document.getElementById('winterSnow')?.remove();
     if (!enabled) return;
     const garland = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     garland.id = 'winterGarland';
@@ -19,21 +18,17 @@
         return `<circle class="garland-light" style="--light-delay:${index * -0.17}s" cx="${x}" cy="${y}" r="3.3" fill="${colors[index % colors.length]}"/>`;
       }).join('')}`;
     document.body.append(garland);
-    const snow = document.createElement('div');
-    snow.id = 'winterSnow';
-    snow.setAttribute('aria-hidden', 'true');
-    document.body.append(snow);
   };
   const apply = (value) => {
-    const theme = themes.has(value) ? value : 'classic';
+    const theme = themes.has(value) ? value : 'obsidian';
     root.dataset.theme = theme;
     select.value = theme;
     setWinterDecor(theme === 'winter');
-    const isLight = ['light', 'glossy'].includes(theme);
-    window.Telegram?.WebApp?.setHeaderColor(isLight ? '#eef7fb' : '#101316');
-    window.Telegram?.WebApp?.setBackgroundColor(isLight ? '#eef7fb' : '#101316');
+    const background = theme === 'glossy' ? '#eef7fb' : '#101316';
+    window.Telegram?.WebApp?.setHeaderColor(background);
+    window.Telegram?.WebApp?.setBackgroundColor(background);
   };
-  let saved = 'classic';
+  let saved = 'obsidian';
   try { saved = localStorage.getItem('theme') || saved; } catch {}
   apply(saved);
   select.addEventListener('change', () => {

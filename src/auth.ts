@@ -9,6 +9,7 @@ export interface Env {
   GRAM_TO_STARS: string;
   ALLOWED_USER_IDS: string;
   FRAGMENT_COLLECTIONS?: string;
+  MRKT_SALE_ENDPOINT?: string;
 }
 
 export interface TgUser {

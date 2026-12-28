@@ -39,7 +39,7 @@
     const openUrl = /^https:\/\//i.test(item.tg_url || '') ? item.tg_url : `https://t.me/nft/${slug}-${item.gift_number}`;
     const buyUrl = /^https:\/\//i.test(item.buy_url || '') ? item.buy_url : openUrl;
     const views = Number(item.views_count) || 0;
-    const rarity = (name, chance) => `${name || '—'}${Number(chance) ? ` · ${fmt(chance, 1)}%` : ''}`;
+    const rarity = (name, chance) => `${name || '—'}${Number(chance) ? ` · ${Number(Number(chance).toFixed(2))}%` : ''}`;
     box.innerHTML = `<div class="vhead"><button type="button" class="vback" aria-label="Назад">‹</button><b>${esc(item.collection)} #${esc(item.gift_number)}</b><span></span></div>
       <div class="detail"><img class="detail-image" src="${esc(giftPhoto(item))}" alt="" loading="eager">
       <div class="card detail-card">

@@ -7,11 +7,11 @@
   <title>NotiGift · Tracker</title>
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
   <link rel="stylesheet" href="./styles.css?v=99">
-  <link rel="stylesheet" href="./theme.css?v=4">
-  <link rel="stylesheet" href="./motion.css?v=1">
+  <link rel="stylesheet" href="./theme.css?v=5">
+  <link rel="stylesheet" href="./motion.css?v=2">
 </head>
 <body>
-  <div id="splash"><img style="top:8%;left:8%" src="https://nft.fragment.com/gift/plushpepe-1.medium.jpg" alt="" onerror="this.remove()"><img style="top:12%;right:8%" src="https://nft.fragment.com/gift/durovscap-1.medium.jpg" alt="" onerror="this.remove()"><img style="top:42%;left:3%" src="https://nft.fragment.com/gift/lootbag-1.medium.jpg" alt="" onerror="this.remove()"><img style="top:46%;right:3%" src="https://nft.fragment.com/gift/swisswatch-1.medium.jpg" alt="" onerror="this.remove()"><img style="bottom:10%;left:14%" src="https://nft.fragment.com/gift/lunarsnake-91717.medium.jpg" alt="" onerror="this.remove()"><img style="bottom:13%;right:12%" src="https://nft.fragment.com/gift/easteregg-30191.medium.jpg" alt="" onerror="this.remove()"><svg class="cat" viewBox="0 0 200 200" aria-hidden="true"><path d="M148 170q42-8 30-58" fill="none" stroke="var(--logo-fill)" stroke-width="14" stroke-linecap="round"/><ellipse cx="100" cy="150" rx="55" ry="42" fill="var(--logo-fill)"/><path d="M52 92L48 30l36 28zM148 92l4-62-36 28z" fill="var(--logo-fill)"/><circle cx="100" cy="94" r="52" fill="var(--logo-fill)"/><ellipse cx="80" cy="90" rx="11" ry="14" fill="var(--logo-accent)"/><ellipse cx="120" cy="90" rx="11" ry="14" fill="var(--logo-accent)"/><path d="M80 80v20M120 80v20" stroke="var(--logo-eye)" stroke-width="5"/><path d="M93 112h14l-7 8z" fill="var(--logo-nose)"/></svg><b>NotiGift</b></div>
+  <div id="splash"><div class="splash-glow"></div><svg class="splash-gem" viewBox="0 0 120 140" aria-hidden="true"><defs><linearGradient id="gem-main" x1="0" y1="0" x2="1" y2="1"><stop stop-color="var(--gem-light)"/><stop offset=".48" stop-color="var(--gem-mid)"/><stop offset="1" stop-color="var(--gem-dark)"/></linearGradient><linearGradient id="gem-shine" x1="0" y1="0" x2="1" y2="0"><stop stop-color="#fff" stop-opacity="0"/><stop offset=".48" stop-color="#fff" stop-opacity=".85"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></linearGradient></defs><path class="gem-body" d="M28 12h64l20 30-52 86L8 42z" fill="url(#gem-main)"/><path d="M28 12 42 42h36L92 12M8 42h110M42 42l18 86 18-86M28 12 8 42m84-30 26 30" fill="none" stroke="#effffb" stroke-opacity=".68" stroke-width="2"/><path class="gem-shimmer" d="m26 20 18-6 44 100-18 7z" fill="url(#gem-shine)"/></svg><b>NotiGift</b><span>Подарки. Цены. Возможности.</span></div>
   <div class="app">
     <header class="topbar">
       <div class="brand"><svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 21 9 12 22 3 9 12 2Z" fill="none" stroke="currentColor" stroke-width="1.7"/><path d="m3 9 18 0M12 2l-3 7 3 13 3-13-3-7Z" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><strong>NotiGift</strong><span class="muted">Tracker</span></div>
@@ -35,6 +35,14 @@
         </div>
         <div class="subtext" id="marketStatuses" aria-live="polite">Статусы маркетов загружаются…</div>
         <div class="feed-list" id="feedList"></div>
+      </section>
+      <section class="tab-panel" id="tab-chat">
+        <h1>Чат</h1>
+        <div class="card chat-panel">
+          <div class="chat-list" aria-live="polite"></div>
+          <div class="columns"><input class="input chat-input" maxlength="300" placeholder="Сообщение"><button type="button" class="button primary chat-send">Отправить</button></div>
+          <small class="chat-note" aria-live="polite"></small>
+        </div>
       </section>
 
       <section class="tab-panel" id="tab-filters">
@@ -91,22 +99,29 @@
         <div class="card stack profile-status"><div class="profile-head"><div class="avatar" id="profileAvatar">N</div><div class="profile-identity"><strong id="profileName">notigiftbot</strong><span class="badge plan-badge" id="profileTier">Free</span><small id="profileExpiry">Без срока</small><small id="profileFeatures">Лента и базовые фильтры</small></div></div>
           <div class="stats"><div><strong id="statFound">0</strong><small>найдено</small></div><div><strong id="statFilters">0</strong><small>фильтров</small></div><div><strong id="statMarkets">4</strong><small>маркета</small></div></div>
         </div>
-        <div class="card stack"><h2>Тема</h2><label>Оформление<select class="input" id="optTheme"><option value="classic">Тёмная классическая</option><option value="market">Маркет</option><option value="light">Светлая</option><option value="neon">Яркая чёрная</option><option value="glossy">Светлая глянцевая</option><option value="black-glossy">Чёрная глянцевая</option><option value="winter">Зимняя</option><option value="t1">Тест 1</option><option value="t2">Тест 2</option><option value="t3">Тест 3</option><option value="t4">Тест 4</option><option value="t5">Тест 5</option></select></label></div>
+        <div class="card stack"><h2>Тема</h2><label>Оформление<select class="input" id="optTheme"><option value="obsidian">Обсидиан</option><option value="market-pro">Маркет Про</option><option value="glossy">Светлый глянец</option><option value="winter">Зимняя</option></select></label></div>
         <div class="card stack"><h2>Активировать ключ</h2><div class="columns"><input class="input" id="redeemKey" placeholder="PRO-XXXX-XXXX-XXXX" autocomplete="off"><button class="button primary" id="redeemButton">Активировать</button></div><div class="subtext" id="redeemMessage" aria-live="polite"></div></div>
-        <div class="card stack" id="ownerPanel" hidden><h2>Панель разработчика</h2>
+        <details class="card admin-panel" id="ownerPanel" hidden><summary>Панель администратора</summary><div class="admin-content stack">
           <label>Тариф ключа<select class="input" id="keyTier"><option value="2">Plus</option><option value="3">PRO</option></select></label>
           <label>Срок<select class="input" id="keyDuration"><option value="7">Неделя · 7 дней</option><option value="30">Месяц · 30 дней</option><option value="180">6 месяцев · 180 дней</option><option value="365">Год · 365 дней</option><option value="custom">Свой срок</option></select></label>
           <input class="input" id="keyCustomDuration" type="number" min="1" max="3650" placeholder="Срок в днях" hidden>
           <button class="button primary full" id="createKey">Создать ключ</button><div id="createdKey" class="created-key" hidden></div><div id="keyList" class="key-list"></div>
-          <h2>Тестовая подписка</h2><label>Уровень<select class="input" id="testTier"><option value="1">1 · Free</option><option value="2">2 · Plus</option><option value="3">3 · PRO</option></select></label>
+          <h2>Подписка по Telegram ID</h2>
+          <label>Telegram ID<input class="input" id="adminUserId" type="number" min="1" step="1" placeholder="Например, 123456789"></label>
+          <label>Уровень<select class="input" id="adminTier"><option value="1">1 · Free</option><option value="2">2 · Plus</option><option value="3">3 · PRO</option></select></label>
+          <label>Срок, дней<input class="input" id="adminDuration" type="number" min="1" max="3650" value="30"></label>
+          <div class="columns"><button class="button primary" id="grantSubscription">Выдать</button><button class="button danger" id="resetUserSubscription">Сбросить до Free</button></div>
+          <div id="adminSubscriptionMessage" class="subtext" aria-live="polite"></div>
+          <h2>Активные подписчики</h2><button class="button secondary" id="refreshUsers">Обновить список</button><div id="subscriberList" class="key-list"></div>
+          <h2>Тестовый режим для себя</h2><label>Уровень<select class="input" id="testTier"><option value="1">1 · Free</option><option value="2">2 · Plus</option><option value="3">3 · PRO</option></select></label>
           <label>Срок, дней<input class="input" id="testDuration" type="number" min="1" max="3650" value="30"></label>
-          <button class="button secondary full" id="testSubscription">Применить тестовый тариф</button><div id="testMessage" class="subtext"></div>
-          <button class="button danger full" id="resetSubscription">Тестовый сброс · Free</button>
-        </div>
+          <button class="button secondary full" id="testSubscription">Переключить тариф</button><div id="testMessage" class="subtext"></div>
+          <button class="button danger full" id="resetSubscription">Тестовый сброс</button>
+        </div></details>
       </section>
     </main>
     <nav class="bottom-nav">
-      <button class="nav-btn active" data-tab="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/></svg><span>Лента</span></button><button class="nav-btn" data-tab="filters"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span>Фильтры</span></button><button class="nav-btn" data-tab="analytics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m5 10V4m5 16v-7m5 7V7"/></svg><span>Аналитика</span></button><button class="nav-btn" data-tab="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><span>Профиль</span></button>
+      <button class="nav-btn active" data-tab="feed"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m13 2-9 12h7l-1 8 10-13h-7l1-7Z"/></svg><span>Лента</span></button><button class="nav-btn" data-tab="filters"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg><span>Фильтры</span></button><button class="nav-btn" data-tab="analytics"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10m5 10V4m5 16v-7m5 7V7"/></svg><span>Аналитика</span></button><button class="nav-btn" data-tab="chat"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H7l-4 2v-5.5A7.5 7.5 0 1 1 20 11.5Z"/><path d="M8 11h.01M12 11h.01M16 11h.01"/></svg><span>Чат</span></button><button class="nav-btn" data-tab="profile"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg><span>Профиль</span></button>
     </nav>
   </div>
   <div class="modal hidden" id="modalCardView"><div class="sheet"><header><h2>Вид карточки</h2><button class="close-btn" data-close="modalCardView">✕</button></header>
@@ -121,12 +136,12 @@
     <div class="picker-options" id="filterPickerOptions"></div>
     <button type="button" class="button primary full" data-close="modalFilterPicker">Готово</button>
   </div></div>
-  <script src="./app.js?v=1991"></script>
+  <script src="./app.js?v=1992"></script>
   <script src="./picker.js?v=99"></script>
   <script src="./ui.js?v=1"></script>
-  <script src="./theme.js?v=3"></script>
-  <script src="./chat.js?v=1"></script>
-  <script src="./feed.js?v=1"></script>
-  <script src="./profile.js?v=1"></script>
+  <script src="./theme.js?v=4"></script>
+  <script src="./chat.js?v=2"></script>
+  <script src="./feed.js?v=2"></script>
+  <script src="./profile.js?v=2"></script>
 </body>
 </html>

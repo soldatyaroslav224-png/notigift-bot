@@ -32,7 +32,7 @@ button:active, .buy-btn:active, .find:active {
 }
 
 #splash {
-  transition: opacity 450ms var(--motion-ease), visibility 0s linear 450ms;
+  transition: opacity 450ms var(--motion-ease), transform 450ms var(--motion-ease), visibility 0s linear 450ms;
 }
 
 #feedList.loading:empty::before {

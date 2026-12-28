@@ -1,4 +1,11 @@
 {
   "allow": ["Liberty Figure|Peridot|Jade Green"],
-  "deny": []
+  "deny": [
+    "Vintage Cigar|Rudolph|Lemongrass",
+    "Snoop Dogg|Goldizzle|Camo Green",
+    "Snoop Dogg|Bollywood|Rosewood",
+    "Kissed Frog|Pink|Amber",
+    "Jolly Chimp|*|Dark Green",
+    "Restless Jar|*|Feldgrau"
+  ]
 }

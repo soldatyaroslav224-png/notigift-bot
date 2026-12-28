@@ -19,7 +19,44 @@
       const { items = [] } = await apiFetch('/api/keys');
       list.innerHTML = items.length ? items.map((item) => `<div class="key-row">
         <code>${escapeHtml(item.code)}</code><span>${tierNames[Number(item.tier) - 1]} · ${Number(item.duration_days)} дн.</span>
-        <small>${item.used_by ? 'Использован' : 'Активен'}</small></div>`).join('') : '<small>Ключей пока нет</small>';
+        <small>${item.revoked_at ? 'Отозван' : item.used_by ? 'Использован' : 'Активен'}</small>
+        ${item.revoked_at ? '' : `<button class="button danger" type="button" data-delete-key="${escapeHtml(item.code)}">Удалить</button>`}
+        ${item.used_by && !item.revoked_at ? `<button class="button secondary" type="button" data-revoke-user="${Number(item.used_by)}">Забрать у юзера</button>` : ''}</div>`).join('') : '<small>Ключей пока нет</small>';
+      list.querySelectorAll('[data-delete-key]').forEach((button) => button.addEventListener('click', async () => {
+        try {
+          await apiFetch(`/api/keys/${encodeURIComponent(button.dataset.deleteKey)}`, { method: 'DELETE' });
+          await renderKeys();
+        } catch (error) { showMessage('adminSubscriptionMessage', error.message, true); }
+      }));
+      list.querySelectorAll('[data-revoke-user]').forEach((button) => button.addEventListener('click', async () => {
+        try {
+          await adminSubscription(Number(button.dataset.revokeUser), 1);
+          await Promise.all([renderKeys(), renderSubscribers()]);
+        } catch (error) { showMessage('adminSubscriptionMessage', error.message, true); }
+      }));
+    } catch (error) {
+      list.textContent = error.message;
+    }
+  };
+  const adminSubscription = async (userId, tier, durationDays) => apiFetch('/api/admin/subscription', {
+    method: 'POST',
+    body: JSON.stringify({ user_id: userId, tier, duration_days: tier === 1 ? null : durationDays }),
+  });
+  const renderSubscribers = async () => {
+    const list = document.getElementById('subscriberList');
+    try {
+      const { items = [] } = await apiFetch('/api/admin/users');
+      list.innerHTML = items.length ? items.map((item) => `<div class="subscriber-row">
+        <b>${Number(item.user_id)} · ${tierNames[Number(item.tier) - 1]}</b>
+        <small>До ${dateLabel(item.expires_at)}</small>
+        <button class="button danger" type="button" data-revoke-subscriber="${Number(item.user_id)}">Отозвать</button></div>`).join('')
+        : '<small>Активных подписчиков нет</small>';
+      list.querySelectorAll('[data-revoke-subscriber]').forEach((button) => button.addEventListener('click', async () => {
+        try {
+          await adminSubscription(Number(button.dataset.revokeSubscriber), 1);
+          await renderSubscribers();
+        } catch (error) { list.textContent = error.message; }
+      }));
     } catch (error) {
       list.textContent = error.message;
     }
@@ -57,13 +94,27 @@
     const sync = document.getElementById('btnSync');
     sync.disabled = tier < 3;
     sync.title = tier < 3 ? 'Ускоренный поиск доступен на PRO' : 'Запустить ускоренный поиск';
-    if (data.is_owner) await renderKeys();
+    if (data.is_owner) await Promise.all([renderKeys(), renderSubscribers()]);
   };
   if (window.pendingProfileData) window.renderProfile(window.pendingProfileData);
 
   document.getElementById('keyDuration').addEventListener('change', (event) => {
     document.getElementById('keyCustomDuration').hidden = event.target.value !== 'custom';
   });
+  const updateUserSubscription = async (tier) => {
+    const userId = Number(document.getElementById('adminUserId').value);
+    try {
+      await adminSubscription(userId, tier, Number(document.getElementById('adminDuration').value));
+      showMessage('adminSubscriptionMessage', tier === 1 ? 'Подписка сброшена до Free' : 'Подписка выдана');
+      await renderSubscribers();
+    } catch (error) {
+      showMessage('adminSubscriptionMessage', error.message, true);
+    }
+  };
+  document.getElementById('grantSubscription').addEventListener('click', () =>
+    updateUserSubscription(Number(document.getElementById('adminTier').value)));
+  document.getElementById('resetUserSubscription').addEventListener('click', () => updateUserSubscription(1));
+  document.getElementById('refreshUsers').addEventListener('click', renderSubscribers);
   document.getElementById('createKey').addEventListener('click', async () => {
     const output = document.getElementById('createdKey');
     output.hidden = true;
@@ -75,7 +126,7 @@
           duration_days: durationFor('keyDuration', 'keyCustomDuration'),
         }),
       });
-      output.innerHTML = `<code>${escapeHtml(result.key.code)}</code><button class="button secondary" type="button">Копировать</button>`;
+      output.innerHTML = `<code>${escapeHtml(result.key.code)}</code><button class="button secondary" type="button">Скопировать</button>`;
       output.hidden = false;
       output.querySelector('button').addEventListener('click', async () => {
         try {

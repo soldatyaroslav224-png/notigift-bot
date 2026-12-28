@@ -108,7 +108,9 @@ async def portals():
 async def mrkt_post(path, body):
     head = await token("mrkt")
     base = {"count": 20, "cursor": "", "collectionNames": [], "modelNames": [], "backdropNames": [], "symbolNames": []}
-    return await asyncio.to_thread(http, "POST", f"https://api.tgmrkt.io/api/v1/{path}", json={**base, **body}, headers={**head, "Referer": "https://cdn.tgmrkt.io/"})
+    endpoint = cfg.get("MRKT_SALE_ENDPOINT", "https://api.tgmrkt.io/api/v1/gifts/saling") if path == "gifts/saling" \
+        else f"https://api.tgmrkt.io/api/v1/{path}"
+    return await asyncio.to_thread(http, "POST", endpoint, json={**base, **body}, headers={**head, "Referer": "https://cdn.tgmrkt.io/"})
 
 
 async def mrkt():
