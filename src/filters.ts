@@ -102,10 +102,7 @@ export function matchesFilter(
     accepted: parseList(raw),
     value: value.toLowerCase(),
   }));
-  const isAnyFilter = selections.every(({ accepted }) => accepted.length === 0)
-    && (!filter.min_below_floor_pct || filter.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL)
-    && filter.monochrome_mode === 'any';
-  if (!isAnyFilter && selections.some(({ accepted, value }) =>
+  if (selections.some(({ accepted, value }) =>
     accepted.length > 0 && !accepted.includes(value))) return { ok: false, reason: '' };
 
   if (filter.min_price != null && listing.price_gram < filter.min_price) return { ok: false, reason: '' };

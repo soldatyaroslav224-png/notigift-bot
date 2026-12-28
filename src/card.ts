@@ -51,10 +51,11 @@ export async function sendListingCard(env: Env, chatId: number, l: any, filterNa
     : floors;
   const f = flip(env, market, l.price_gram, monoFloors);
   const ratio = f ? l.price_gram / f.floor : 1;
-  const head = f && f.profit > 0 && f.pct >= 3 ? `🟢 <b>ОКУП +${gram(f.profit)} GRAM (+${f.pct.toFixed(0)}%)</b>`
-    : !f || ratio <= 1.03 ? '🟡 <b>Около флора</b>'
-      : ratio >= 2 ? `🔴 <b>Дороже в ${ratio.toFixed(2)}x</b>`
-        : `🔴 <b>Дороже на ${((ratio - 1) * 100).toFixed(0)}%</b>`;
+  const dealSummary = f && f.profit > 0 && f.pct >= 3
+    ? `🟢 <b>ОКУП +${gram(f.profit)} GRAM · +${f.pct.toFixed(0)}%</b>`
+    : f && ratio > 1
+      ? `🔴 <b>Дороже рынка на ${((ratio - 1) * 100).toFixed(0)}% · в ${ratio.toFixed(2)}x</b>\n<b>Профит PRO: ${gram(f.profit)} GRAM</b>`
+      : '🟡 <b>Около рынка</b>';
   const marketPrices = fair?.monochrome_assessed ? fair.markets : Object.entries(floors);
   const abbreviations: Record<string, string> = { telegram: 'TG', portals: 'Portals', fragment: 'Frag', mrkt: 'MRKT', tonnel: 'Tonnel' };
   const marketLine = ['telegram', 'portals', 'fragment', 'mrkt', 'tonnel'].map((name) => {
@@ -62,23 +63,29 @@ export async function sendListingCard(env: Env, chatId: number, l: any, filterNa
     return `${abbreviations[name]} ${price ? gram(Number(price)) : '—'}`;
   }).join(' · ');
   const floorLabel = f
-    ? `Флор модели: ${gram(f.floor)} GRAM (${MARKET_NAMES[f.sellMarket] || esc(f.sellMarket)})`
+    ? `Флор модели: ${gram(f.floor)} GRAM · ${MARKET_NAMES[f.sellMarket] || esc(f.sellMarket)}`
     : 'Флор модели: нет данных';
-  const transferLabel = f?.transferStars ? ` · перенос ${f.transferStars} ⭐️` : ' · без переноса';
+  const transferLabel = f?.transferStars ? `Перенос ${f.transferStars} ⭐️` : 'Без переноса';
   const totalFee = f ? (1 - (1 - f.buyFee) * (1 - f.sellFee)) * 100 : 0;
-  const feeLabel = f ? `Комиссия ${totalFee.toFixed(0)}%${transferLabel}` : 'Комиссия — · без переноса';
+  const feeLabel = f ? `Комиссия ${totalFee.toFixed(0)}% · ${transferLabel}` : 'Комиссия —';
   const trait = (title: string, name: string, chance: number) =>
     `${title}: ${esc(name)} · ${rarity(chance)}%`;
-  const lines = [
-    head,
+  const details = [
+    trait('Модель', l.model, l.model_rarity),
+    trait('Фон', l.backdrop, l.backdrop_rarity),
+    trait('Узор', l.pattern, l.pattern_rarity),
+    l.is_monochrome ? 'Монохром' : '',
+  ].filter(Boolean).join('\n');
+  const message = [
+    dealSummary,
     `<b>${esc(l.collection)} #${l.gift_number}</b> · ${MARKET_NAMES[market] || esc(market)}`,
     `💎 ${gram(l.price_gram)} GRAM · $${gram(l.price_gram * r.usd)} · ⭐️ ${Math.round(l.price_gram * r.stars)}`,
-    `<blockquote>${floorLabel}\n${marketLine}\n${feeLabel}</blockquote>`,
-    `<blockquote>${trait('Модель', l.model, l.model_rarity)}\n${trait('Фон', l.backdrop, l.backdrop_rarity)}\n${trait('Узор', l.pattern, l.pattern_rarity)}${l.is_monochrome ? '\n⚫️ Монохром' : ''}</blockquote>`,
-    l.is_monochrome && fair?.monochrome_insufficient ? 'Оценка по монохрому: мало данных' : '',
-    `🎯 ${esc(filterName)}`,
-  ].filter(Boolean);
-  return sendCard(env.BOT_TOKEN.trim(), chatId, lines.join('\n'), giftImageUrl(l.collection, l.gift_number), {
+    `${floorLabel}\n${marketLine}\n${feeLabel}`,
+    details,
+    l.is_monochrome && fair?.monochrome_insufficient ? 'Мало данных для оценки монохрома' : '',
+    `Фильтр: ${esc(filterName)}`,
+  ].filter(Boolean).join('\n\n');
+  return sendCard(env.BOT_TOKEN.trim(), chatId, message, giftImageUrl(l.collection, l.gift_number), {
     buyUrl, openUrl: l.tg_url || buildTgNftUrl(l.collection, l.gift_number),
   }, l.notification_image);
 }

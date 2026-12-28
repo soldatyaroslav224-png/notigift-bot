@@ -6,9 +6,10 @@ import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from statistics import median
 
 API = "https://api.changes.tg"
-DELTA_E_LIMIT = 23
+DELTA_E_LIMIT = 22
 MODEL_CLUSTER_RADIUS = 18
 q = lambda s: urllib.parse.quote(s, safe="")
 
@@ -37,6 +38,11 @@ def rgb_to_lab(rgb):
 
 def delta_e(first, second):
     return math.sqrt(sum((a - b) ** 2 for a, b in zip(first, second)))
+
+
+def saturation(rgb):
+    high, low = max(rgb), min(rgb)
+    return (high - low) / high if high else 0
 
 
 def median_lab(pixels):
@@ -78,10 +84,6 @@ def dominant_model_tone(pixels):
     return median_lab(cluster), share
 
 
-def is_neutral_lab(lab):
-    return math.hypot(lab[1], lab[2]) <= 9
-
-
 def override_matches(overrides, collection, model, backdrop):
     values = (collection.casefold(), model.casefold(), backdrop.casefold())
     return any(
@@ -99,23 +101,25 @@ def backdrop_lab(backdrop):
     center_rgb = center if isinstance(center, int) else int(str(center).lstrip("#"), 16)
     center_rgb = ((center_rgb >> 16) & 255, (center_rgb >> 8) & 255, center_rgb & 255)
     center_lab = rgb_to_lab(center_rgb)
+    center_saturation = saturation(center_rgb)
     edge = colors.get("edgeColor", colors.get("edge_color", colors.get("edge")))
     if edge is None:
-        return center_lab
+        return center_lab, center_saturation
     edge_rgb = edge if isinstance(edge, int) else int(str(edge).lstrip("#"), 16)
     edge_rgb = ((edge_rgb >> 16) & 255, (edge_rgb >> 8) & 255, edge_rgb & 255)
     edge_lab = rgb_to_lab(edge_rgb)
-    return tuple(0.7 * c + 0.3 * e for c, e in zip(center_lab, edge_lab))
+    return (
+        tuple(0.7 * c + 0.3 * e for c, e in zip(center_lab, edge_lab)),
+        0.7 * center_saturation + 0.3 * saturation(edge_rgb),
+    )
 
 
 def match(model, backdrop):
     if not model or not backdrop:
         return False
-    # A monochrome model must not match a saturated backdrop merely because its
-    # luminance happens to be similar.
-    if model[2] and not is_neutral_lab(backdrop):
+    if model[2] < 0.20 and backdrop[1] >= 0.16:
         return False
-    return delta_e(model[0], backdrop) <= DELTA_E_LIMIT
+    return delta_e(model[0], backdrop[0]) <= DELTA_E_LIMIT
 
 
 def pair_key(collection, model, backdrop):
@@ -144,17 +148,16 @@ def model_tone(gift, name):
         from PIL import Image
         image = Image.open(io.BytesIO(get(f"/model/{q(gift)}/{q(name)}.png?size=128"))).convert("RGBA")
         image = image.resize((32, 32))
-        pixels, neutral_pixels = [], 0
+        pixels, saturations = [], []
         for r, g, b, alpha in image.getdata():
             value = max(r, g, b) / 255
             if alpha <= 200 or value > 0.95 or value < 0.10:
                 continue
-            if value and (max(r, g, b) - min(r, g, b)) / max(r, g, b) <= 0.12:
-                neutral_pixels += 1
             pixels.append(rgb_to_lab((r, g, b)))
+            saturations.append(saturation((r, g, b)))
         tone = dominant_model_tone(pixels)
         if tone:
-            return name, (tone[0], tone[1], neutral_pixels / len(pixels) >= 0.70)
+            return name, (tone[0], tone[1], median(saturations))
         return name, None
     except Exception as error:
         print("skip", gift, name, error)
@@ -198,7 +201,7 @@ def main():
                                 "collection": gift,
                                 "match": is_match,
                                 "override": allowed,
-                                "delta_e": round(delta_e(tone[0], backdrop), 2) if tone else None,
+                                "delta_e": round(delta_e(tone[0], backdrop[0]), 2) if tone else None,
                                 "dominant_share": round(tone[1], 3) if tone else 0,
                             })
                     if hits:

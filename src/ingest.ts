@@ -37,6 +37,9 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     'SELECT id, created_at, model, model_rarity, backdrop, backdrop_rarity, pattern, pattern_rarity, image_url FROM listings WHERE id IN (SELECT value FROM json_each(?))',
   ).bind(ids).all<any>();
   const seen = new Map<string, number>(known.results.map((r) => [r.id, r.created_at]));
+  const foundFresh = new Set(items
+    .filter((i) => !seen.has(i.id!) || now - seen.get(i.id!)! <= 600)
+    .map((i) => i.id!));
   // Fragment не отдаёт атрибуты в списке: берём из базы или со страницы подарка (до 6 за запуск)
   const stored = new Map(known.results.filter((r) => r.model !== 'Fragment Lot').map((r) => [r.id, r]));
   let lookups = 0;
@@ -48,6 +51,7 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
     const gift = await fetchGift(i.collection.replace(/[^a-zA-Z0-9]/g, ''), i.gift_number).catch(() => null);
     if (gift) Object.assign(i, gift, { collection: i.collection, image_url: gift.image_url || i.image_url });
   }
+  const unresolvedFresh = items.filter((i) => foundFresh.has(i.id!) && i.model === 'Fragment Lot').length;
   items = items.filter((i) => i.model !== 'Fragment Lot'); // без атрибутов не шлём, попробуем в следующий запуск
 
   // Флор: минимум среди ДРУГИХ лотов за 24 часа (текущий лот не участвует).
@@ -185,39 +189,77 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   const sent = new Set((await env.DB.prepare(
     "SELECT listing_id || ':' || user_id AS k FROM sent_alerts WHERE listing_id IN (SELECT value FROM json_each(?))",
   ).bind(ids).all<{ k: string }>()).results.map((r) => r.k));
-  const users = getAllowedUserIds(env);
-  const tiers = new Map<number, number>();
-  for (const user of users) {
-    const subscription = await env.DB.prepare('SELECT tier, expires_at FROM subscriptions WHERE user_id = ?')
-      .bind(user).first<{ tier: number; expires_at: number | null }>();
-    const expired = subscription?.expires_at != null && subscription.expires_at <= now;
-    tiers.set(user, expired ? 1 : Number(subscription?.tier) || 1);
-  }
+  const owners = getAllowedUserIds(env);
+  const subscriptions = (await env.DB.prepare(
+    'SELECT user_id, tier, expires_at FROM subscriptions',
+  ).all<{ user_id: number; tier: number; expires_at: number | null }>()).results;
+  const tiers = new Map(subscriptions.map(({ user_id, tier, expires_at }) => [
+    user_id,
+    expires_at != null && expires_at <= now ? 1 : Number(tier) || 1,
+  ]));
+  for (const user of owners) tiers.set(user, 3);
+  const users = [...new Set([...owners, ...tiers.keys()])];
   const log: unknown[] = [];
   let alerted = 0;
   let failures = 0;
+  const skipped = {
+    stale: 0,
+    unresolved_attributes: unresolvedFresh,
+    free_tier: 0,
+    alert_cap: 0,
+    already_sent: 0,
+    filter: 0,
+    mono_tier: 0,
+    deal: 0,
+  };
+  const freshItems = items.filter((i) => !seen.has(i.id!) || now - seen.get(i.id!)! <= 600);
+  skipped.stale = items.length - freshItems.length;
   for (const i of items) {
     // только свежие: новый лот или впервые увиденный меньше 10 минут назад
     if (seen.has(i.id!) && now - seen.get(i.id!)! > 600) continue;
     for (const user of users) {
-      if ((tiers.get(user) || 1) === 1) continue;
-      if (alerted + failures >= MAX_ALERTS) break;
-      if (sent.has(`${i.id}:${user}`)) continue;
+      if ((tiers.get(user) || 1) === 1) {
+        skipped.free_tier++;
+        continue;
+      }
+      if (alerted + failures >= MAX_ALERTS) {
+        skipped.alert_cap++;
+        break;
+      }
+      if (sent.has(`${i.id}:${user}`)) {
+        skipped.already_sent++;
+        continue;
+      }
       let filter: FilterRow | undefined;
+      let blockedByMonoTier = false;
+      let blockedByDeal = false;
+      let matchedUserFilter = false;
       for (const candidate of filters) {
         if ((candidate.user_id !== 0 && candidate.user_id !== user) || !matchesFilter(i, candidate).ok) continue;
-        if ((tiers.get(user) || 1) < 3 && candidate.monochrome_mode !== 'any') continue;
+        matchedUserFilter = true;
+        if ((tiers.get(user) || 1) < 3 && candidate.monochrome_mode !== 'any') {
+          blockedByMonoTier = true;
+          continue;
+        }
         // фильтры окупа требуют прибыль после комиссий и переноса, а не только цену ниже флора
         const need = candidate.min_below_floor_pct === OKUP_ONLY_FILTER_SENTINEL
           ? Number((env as any).OKUP_MIN_PCT || 3) : candidate.min_below_floor_pct;
         if (need > 0) {
           const result = flip(env, realMarket(i.market, i.buy_url), i.price_gram, (i as any).floors);
-          if (!result || result.profit <= 0 || result.pct < need) continue;
+          if (!result || result.profit <= 0 || result.pct < need) {
+            blockedByDeal = true;
+            continue;
+          }
         }
         filter = candidate;
         break;
       }
-      if (!filter) continue;
+      if (!filter) {
+        if (blockedByDeal) skipped.deal++;
+        else if (blockedByMonoTier) skipped.mono_tier++;
+        else if (!matchedUserFilter) skipped.filter++;
+        continue;
+      }
       try {
         const ok = await sendListingCard(env, user, i, filter.name);
         if (!ok) throw new Error('send failed');
@@ -235,6 +277,15 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
        SELECT json_extract(value,'$.l'), json_extract(value,'$.u'), json_extract(value,'$.f'), json_extract(value,'$.r')
        FROM json_each(?)`,
     ).bind(JSON.stringify(log)).run();
+  }
+  if (foundFresh.size && alerted === 0) {
+    console.warn('fresh listings were found but no alerts were sent', JSON.stringify({
+      fresh: foundFresh.size,
+      recipients: users.length,
+      enabled_filters: filters.length,
+      failures,
+      skipped,
+    }));
   }
   return { inserted: items.filter((i) => !seen.has(i.id!)).length, alerted, alert_failures: failures };
 }

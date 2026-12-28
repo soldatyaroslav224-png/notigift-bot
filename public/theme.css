@@ -255,3 +255,52 @@ html[data-theme="winter"] {
 .subscriber-row { display:grid; grid-template-columns:1fr auto; gap:4px 8px; padding:9px 10px; border:1px solid var(--border); border-radius:11px; }
 .subscriber-row button { grid-column:2; grid-row:1 / span 2; align-self:center; }
 .key-row .button { padding:6px 9px; font-size:12px; }
+
+/* Compact, consistent app spacing */
+.content { padding:10px 12px; }
+.topbar { padding:9px 12px; }
+h1 { margin-bottom:8px; font-size:20px; }
+.card, .gift-card { padding:10px; }
+.feed-list, .stack { gap:8px; margin-top:8px; }
+.button, .pill { padding:8px 10px; }
+.input { min-height:40px; padding:8px 10px; }
+.bottom-nav { padding:6px 6px max(8px,env(safe-area-inset-bottom)); }
+.chart-card { margin-top:8px; }
+.chart svg { height:96px; }
+.profile-status { padding:10px; }
+html[data-theme] :is(.card,.gift-card,.sheet,.vtile,.input,.seg button,.view-toggle,.button,.pill,.picker-trigger,.picker-option) {
+  border-radius:12px;
+}
+
+#tab-filters .card { padding:10px; gap:8px; margin-bottom:8px; }
+#tab-filters .filter-picker-grid,
+#tab-filters .filter-compact-grid {
+  display:grid;
+  grid-template-columns:repeat(2,minmax(0,1fr));
+  gap:8px;
+}
+#tab-filters .filter-picker-grid .picker-field { min-width:0; gap:4px; }
+#tab-filters .picker-trigger { min-height:38px; padding:7px 8px; }
+#tab-filters .filter-compact-grid > label { min-width:0; }
+#tab-filters .filter-compact-grid > .switch-row {
+  min-height:40px;
+  flex-direction:row;
+  align-items:center;
+  justify-content:space-between;
+  gap:6px;
+  font-size:12px;
+}
+#tab-filters .filter-markets { gap:5px; padding:5px 0 0; }
+#tab-filters .filter-markets .pill { padding:6px 8px; font-size:12px; }
+#tab-filters .quick-templates { margin-top:4px; }
+#tab-filters #savedFilters { gap:8px; }
+#savedFilters .filter-row {
+  display:grid;
+  grid-template-columns:minmax(0,1fr) auto auto;
+  align-items:center;
+  gap:7px;
+  padding:9px;
+}
+#savedFilters .filter-row > div { min-width:0; }
+#savedFilters .filter-row [data-delete] { position:static; padding:7px; }
+#savedFilters .filter-row .subtext { line-height:1.35; }

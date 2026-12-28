@@ -1,6 +1,9 @@
 {
   "allow": ["Liberty Figure|Peridot|Jade Green"],
   "deny": [
+    "Sakura Flower|Hollyhock|Rifle Green",
+    "Sakura Flower|Nightshade|Midnight Blue",
+    "Ice Cream|BiteCoin|Light Olive",
     "Vintage Cigar|Rudolph|Lemongrass",
     "Snoop Dogg|Goldizzle|Camo Green",
     "Snoop Dogg|Bollywood|Rosewood",
