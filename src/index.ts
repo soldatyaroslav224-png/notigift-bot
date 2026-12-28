@@ -119,6 +119,14 @@ export default {
     try {
     const url = new URL(request.url);
     const path = url.pathname;
+    if (path === '/webhook' && (!env.WEBHOOK_SECRET ||
+        request.headers.get('X-Telegram-Bot-Api-Secret-Token') !== env.WEBHOOK_SECRET)) {
+      return json({ error: 'Forbidden' }, 403);
+    }
+    if (['/api/setup', '/api/bot-check', '/api/fragment-debug'].includes(path) &&
+        (!env.INGEST_SECRET || request.headers.get('X-Ingest-Secret') !== env.INGEST_SECRET)) {
+      return json({ error: 'Forbidden' }, 403);
+    }
     if (path === '/api/tokens' && request.method === 'POST') {
       if (!env.INGEST_SECRET || request.headers.get('X-Ingest-Secret') !== env.INGEST_SECRET) return json({ error: 'forbidden' }, 403);
       await saveTokens(env, await request.json());
@@ -174,13 +182,15 @@ export default {
       }
     }
     if (path === '/api/setup') {
+      if (request.method !== 'POST') return json({ error: 'Method not allowed' }, 405);
+      if (!env.WEBHOOK_SECRET) return json({ error: 'WEBHOOK_SECRET не задан' }, 503);
       const token = (env.BOT_TOKEN || '').trim();
       if (!token) return json({ ok: false, problem: 'BOT_TOKEN не задан в Worker' });
       const api = (method: string, body: object = {}) => fetch(`https://api.telegram.org/bot${token}/${method}`, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
       }).then((r) => r.json() as Promise<any>);
       const before = await api('getWebhookInfo');
-      const set = await api('setWebhook', { url: `${url.origin}/webhook`, allowed_updates: ['message'] });
+      const set = await api('setWebhook', { url: `${url.origin}/webhook`, allowed_updates: ['message'], secret_token: env.WEBHOOK_SECRET });
       let database: unknown;
       try {
         database = await env.DB.prepare(
