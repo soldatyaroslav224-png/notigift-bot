@@ -173,6 +173,7 @@ def main():
                             checked_examples[(name, backdrop_name)].append({
                                 "collection": gift,
                                 "match": is_match,
+                                "override": allowed,
                                 "delta_e": round(delta_e(tone[0], backdrop), 2) if tone else None,
                                 "dominant_share": round(tone[1], 3) if tone else 0,
                             })
@@ -199,6 +200,7 @@ def main():
             print(
                 f"  {result['collection']}: ΔE={result['delta_e']} "
                 f"основной кластер={result['dominant_share']:.1%}"
+                f"{' (allow override)' if result['override'] else ''}"
             )
     failed_examples = [
         pair for pair, results in checked_examples.items()
