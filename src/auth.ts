@@ -8,6 +8,7 @@ export interface Env {
   GRAM_TO_USD: string;
   GRAM_TO_STARS: string;
   ALLOWED_USER_IDS: string;
+  WEBHOOK_SECRET?: string;
   FRAGMENT_COLLECTIONS?: string;
   MRKT_SALE_ENDPOINT?: string;
 }
@@ -50,6 +51,10 @@ export async function verifyInitData(initData: string, botToken: string): Promis
   if (!initData || !botToken) return null;
 
   const params = new URLSearchParams(initData);
+  const issued = Number(params.get('auth_date'));
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(issued) || issued < now - 86400 || issued > now + 60) return null;
+  if (new Set(params.keys()).size !== Array.from(params.keys()).length) return null;
   const hash = params.get('hash');
   if (!hash || !/^[a-f\d]{64}$/i.test(hash)) return null;
   params.delete('hash');
