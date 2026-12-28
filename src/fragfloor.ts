@@ -3,7 +3,7 @@ import { fetchGift } from './gift';
 import { parseFragmentPage } from './scrapers';
 
 export type Traits = { model?: string; backdrop?: string; pattern?: string };
-export type FragLot = { id: string; price: number };
+export type FragLot = { id: string; price: number; number: number };
 
 export async function fragmentLots(collection: string, f: Traits): Promise<FragLot[]> {
   const slug = collection.replace(/[^a-zA-Z0-9]/g, '').toLowerCase();
@@ -18,7 +18,7 @@ export async function fragmentLots(collection: string, f: Traits): Promise<FragL
   if (!res.ok) return [];
   const lots = parseFragmentPage(await res.text(), slug).items
     .map((i) => ({ id: i.id!, price: i.price_gram, number: i.gift_number }))
-    .sort((a, b) => a.price - b.price).slice(0, 3);
+    .sort((a, b) => a.price - b.price).slice(0, 5);
   if (!lots.length || !(f.model || f.backdrop || f.pattern)) return lots;
   // Проверка: если Fragment проигнорировал фильтр, цену не берём
   const gift = await fetchGift(slug, lots[0].number).catch(() => null);

@@ -1,8 +1,15 @@
 """Считает монохромы (цвет модели совпадает с фоном) и пишет public/monochrome.json."""
-import colorsys, io, json, urllib.parse, urllib.request
+import io
+import json
+import math
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 API = "https://api.changes.tg"
+DELTA_E_LIMIT = 26
+MODEL_CLUSTER_RADIUS = 18
 q = lambda s: urllib.parse.quote(s, safe="")
 
 
@@ -11,110 +18,183 @@ def get(path):
     return urllib.request.urlopen(req, timeout=30).read()
 
 
-FAMILIES = {
-    "green": ("green", "jade", "peridot", "emerald"),
-    "gold": ("gold", "yellow", "amber", "caramel", "orange"),
-    "blue": ("blue", "cobalt", "cyan", "sapphire"),
-    "purple": ("purple", "violet", "lavender"),
-    "pink": ("pink", "rose", "magenta"),
-    "red": ("red", "crimson", "ruby"),
-    "gray": ("gray", "grey", "silver", "black", "white"),
-}
+def rgb_to_lab(rgb):
+    def linear(channel):
+        channel /= 255
+        return channel / 12.92 if channel <= 0.04045 else ((channel + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (linear(c) for c in rgb)
+    x = (0.4124564 * r + 0.3575761 * g + 0.1804375 * b) / 0.95047
+    y = (0.2126729 * r + 0.7151522 * g + 0.0721750 * b)
+    z = (0.0193339 * r + 0.1191920 * g + 0.9503041 * b) / 1.08883
+
+    def lab_f(value):
+        return value ** (1 / 3) if value > 0.008856451679 else 7.787037037 * value + 16 / 116
+
+    fx, fy, fz = lab_f(x), lab_f(y), lab_f(z)
+    return 116 * fy - 16, 500 * (fx - fy), 200 * (fy - fz)
 
 
-def family(name):
-    value = name.lower().replace("-", " ").replace("_", " ")
-    for group, words in FAMILIES.items():
-        if any(word in value for word in words):
-            return group
-    return None
+def delta_e(first, second):
+    return math.sqrt(sum((a - b) ** 2 for a, b in zip(first, second)))
 
 
-def tone(pixels, ignore_extremes=False):
-    hsv = [colorsys.rgb_to_hsv(r / 255, g / 255, b / 255) for r, g, b in pixels]
-    if not hsv:
+def median_lab(pixels):
+    ordered = [sorted(pixel[i] for pixel in pixels) for i in range(3)]
+    mid = len(pixels) // 2
+    return tuple(values[mid] for values in ordered)
+
+
+def dominant_model_tone(pixels):
+    if not pixels:
         return None
-    visible = [(h, s, v) for h, s, v in hsv if not ignore_extremes or 0.15 < v < 0.95]
-    colored = [(h, s, v) for h, s, v in visible if s > 0.16]
-    if colored and len(colored) > len(visible) * 0.45:
-        bins = [0] * 36
-        for h, _, _ in colored:
-            bins[int(h * 36) % 36] += 1
-        near = lambda i: bins[i - 1] + bins[i] + bins[(i + 1) % 36]
-        best = max(range(36), key=near)
-        if near(best) < len(visible) * 0.4:
-            return None  # разноцветная модель
-        values = sorted(v for _, _, v in colored)
-        saturations = sorted(s for _, s, _ in colored)
-        return "hue", best * 10 + 5, values[len(values) // 2], saturations[len(saturations) // 2]
-    neutral = sorted(v for _, s, v in visible if s <= 0.16)
-    if not neutral:
+
+    # Quantized LAB bins keep the dominant-color search bounded for a full model image.
+    step = 4
+    bins = {}
+    for pixel in pixels:
+        key = tuple(round(channel / step) for channel in pixel)
+        bins[key] = bins.get(key, 0) + 1
+
+    radius_bins = math.ceil(MODEL_CLUSTER_RADIUS / step)
+    best_key, best_count = None, 0
+    for key in bins:
+        count = 0
+        for dl in range(-radius_bins, radius_bins + 1):
+            for da in range(-radius_bins, radius_bins + 1):
+                for db in range(-radius_bins, radius_bins + 1):
+                    neighbor = (key[0] + dl, key[1] + da, key[2] + db)
+                    if neighbor not in bins:
+                        continue
+                    center = tuple(part * step for part in neighbor)
+                    if delta_e(tuple(part * step for part in key), center) <= MODEL_CLUSTER_RADIUS:
+                        count += bins[neighbor]
+        if count > best_count:
+            best_key, best_count = key, count
+
+    center = tuple(part * step for part in best_key)
+    cluster = [pixel for pixel in pixels if delta_e(pixel, center) <= MODEL_CLUSTER_RADIUS]
+    share = len(cluster) / len(pixels)
+    if share < 0.45:
         return None
-    return "gray", 0, neutral[len(neutral) // 2], 0
+    return median_lab(cluster), share
 
 
-def match(a, b, model_name="", backdrop_name=""):
-    if not a or not b or a[0] != b[0]:
-        return False
-    if a[0] == "gray":
-        return abs(a[2] - b[2]) <= 0.25
-    hue_diff = abs(a[1] - b[1])
-    hue_diff = min(hue_diff, 360 - hue_diff)
-    value_close = abs(a[2] - b[2]) <= 0.48
-    if family(model_name) and family(model_name) == family(backdrop_name):
-        return value_close and abs(a[3] - b[3]) <= 0.3
-    in_green_or_gold_range = lambda hue: 10 <= hue <= 170
-    hue_limit = 42 if (
-        family(model_name) in ("green", "gold") and family(model_name) == family(backdrop_name)
-    ) or (in_green_or_gold_range(a[1]) and in_green_or_gold_range(b[1])) else 36
-    return hue_diff <= hue_limit and value_close
-
-
-def center_rgb(backdrop):
-    h = backdrop.get("hex") or backdrop.get("colors") or backdrop
-    v = h.get("centerColor", h.get("center_color", h.get("center")))
-    if v is None:
+def backdrop_lab(backdrop):
+    colors = backdrop.get("hex") or backdrop.get("colors") or backdrop
+    center = colors.get("centerColor", colors.get("center_color", colors.get("center")))
+    if center is None:
         return None
-    n = v if isinstance(v, int) else int(v.lstrip("#"), 16)
-    return (n >> 16) & 255, (n >> 8) & 255, n & 255
+    center_rgb = center if isinstance(center, int) else int(str(center).lstrip("#"), 16)
+    center_rgb = ((center_rgb >> 16) & 255, (center_rgb >> 8) & 255, center_rgb & 255)
+    center_lab = rgb_to_lab(center_rgb)
+    edge = colors.get("edgeColor", colors.get("edge_color", colors.get("edge")))
+    if edge is None:
+        return center_lab
+    edge_rgb = edge if isinstance(edge, int) else int(str(edge).lstrip("#"), 16)
+    edge_rgb = ((edge_rgb >> 16) & 255, (edge_rgb >> 8) & 255, edge_rgb & 255)
+    edge_lab = rgb_to_lab(edge_rgb)
+    return tuple(0.7 * c + 0.3 * e for c, e in zip(center_lab, edge_lab))
+
+
+def match(model, backdrop):
+    return bool(model and backdrop and delta_e(model[0], backdrop) <= DELTA_E_LIMIT)
+
+
+def pair_key(collection, model, backdrop):
+    return f"{collection}|{model}|{backdrop}".strip().casefold()
+
+
+def load_overrides():
+    path = Path(__file__).with_name("monochrome_overrides.json")
+    if not path.exists():
+        return set(), set()
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError(f"{path} must contain an object with allow and deny arrays")
+
+    def parse(name):
+        values = data.get(name, [])
+        if not isinstance(values, list) or not all(isinstance(value, str) for value in values):
+            raise ValueError(f"{path}: {name} must be an array of strings")
+        return {value.strip().casefold() for value in values if value.strip()}
+
+    return parse("allow"), parse("deny")
 
 
 def model_tone(gift, name):
     try:
         from PIL import Image
-        img = Image.open(io.BytesIO(get(f"/model/{q(gift)}/{q(name)}.png?size=128"))).convert("RGBA").resize((64, 64))
-        return name, tone([(r, g, b) for r, g, b, a in img.getdata() if a > 200], ignore_extremes=True)
+        image = Image.open(io.BytesIO(get(f"/model/{q(gift)}/{q(name)}.png?size=128"))).convert("RGBA")
+        image = image.resize((32, 32))
+        pixels = []
+        for r, g, b, alpha in image.getdata():
+            if alpha <= 200 or max(r, g, b) / 255 > 0.96 or max(r, g, b) / 255 < 0.08:
+                continue
+            pixels.append(rgb_to_lab((r, g, b)))
+        return name, dominant_model_tone(pixels)
     except Exception as error:
         print("skip", gift, name, error)
         return name, None
 
 
 def main():
+    allow, deny = load_overrides()
     out, colors_seen = {}, 0
+    examples = {
+        ("Peridot", "Jade Green"),
+        ("Goldizzle", "Caramel"),
+    }
+    checked_examples = {pair: [] for pair in examples}
+    nonmono_examples = []
+
     for entry in json.loads(get("/gifts")):
         gift = entry if isinstance(entry, str) else entry["name"]
         try:
             backs = []
-            for b in json.loads(get(f"/backdrops/{q(gift)}")):
-                rgb = center_rgb(b)
-                if rgb:
-                    backs.append((b["name"], tone([rgb])))
+            for backdrop in json.loads(get(f"/backdrops/{q(gift)}")):
+                lab = backdrop_lab(backdrop)
+                if lab is not None:
+                    backs.append((backdrop["name"], lab))
             colors_seen += len(backs)
-            models = [m["name"] for m in json.loads(get(f"/models/{q(gift)}"))]
+            models = [model["name"] for model in json.loads(get(f"/models/{q(gift)}"))]
             with ThreadPoolExecutor(8) as pool:
-                for name, t in pool.map(lambda m: model_tone(gift, m), models):
-                    hits = [n for n, bt in backs if match(t, bt, name, n)]
+                for name, tone in pool.map(lambda model: model_tone(gift, model), models):
+                    hits = []
+                    for backdrop_name, backdrop in backs:
+                        key = pair_key(gift, name, backdrop_name)
+                        if key in deny:
+                            continue
+                        allowed = key in allow
+                        is_match = allowed or match(tone, backdrop)
+                        if is_match:
+                            hits.append(backdrop_name)
+                        if (name, backdrop_name) in examples:
+                            checked_examples[(name, backdrop_name)].append(is_match)
                     if hits:
                         out.setdefault(gift, {})[name] = hits
+                    elif tone and len(nonmono_examples) < 6:
+                        nonmono_examples.append((gift, name))
             print(gift, len(out.get(gift, {})))
         except Exception as error:
             print("skip", gift, error)
 
-    if not colors_seen or not out:
+    if not colors_seen:
         print("Пример фона:", get("/backdrops/Plush%20Pepe")[:600])
-        raise SystemExit("Не нашёл цвета фонов или совпадения: проверьте формат /backdrops")
-    with open("public/monochrome.json", "w", encoding="utf-8") as f:
-        json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
+        raise SystemExit("Не нашёл цвета фонов: проверьте формат /backdrops")
+    with open("public/monochrome.json", "w", encoding="utf-8") as file:
+        json.dump(out, file, ensure_ascii=False, separators=(",", ":"))
+
+    count = sum(len(backdrops) for models in out.values() for backdrops in models.values())
+    print("Всего найдено монохромов:", count)
+    for (model, backdrop), results in sorted(checked_examples.items()):
+        state = "true" if any(results) else "false" if results else "не найдено"
+        print(f"Проверка {model} + {backdrop}: {state}")
+    failed_examples = [pair for pair, results in checked_examples.items() if results and not any(results)]
+    if failed_examples:
+        raise SystemExit(f"Ожидаемые монохромы не прошли ΔE-порог: {failed_examples}")
+    for collection, model in nonmono_examples[:2]:
+        print(f"Контрольная модель без совпадений: {collection} | {model}: false")
 
 
 if __name__ == "__main__":

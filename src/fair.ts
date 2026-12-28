@@ -1,27 +1,100 @@
-// Средняя цена: самый дешёвый лот этой модели на каждой площадке за 24 часа, затем среднее.
-// Это цены продавцов, а не продажи.
+// Справедливая цена использует несколько нижних лотов; минимум остаётся отдельной метрикой.
 import type { Env } from './auth';
 import { median } from './profit';
 
-export async function fairPrice(env: Env, item: { id?: string; collection: string; model: string; backdrop: string; pattern?: string }) {
+type Offer = { id: string; market: string; price: number; backdrop?: string };
+type ListingPrice = { id: string; market: string; model: string; backdrop: string; pattern: string; price_gram: number };
+
+function fairSamples(offers: Offer[]) {
+  const grouped = new Map<string, number[]>();
+  const valid = offers.filter((offer) => offer.price > 0);
+  for (const offer of valid) {
+    (grouped.get(offer.market) || grouped.set(offer.market, []).get(offer.market)!).push(offer.price);
+  }
+  const marketPrices = [...grouped.values()].map((prices) => {
+    const center = median(prices);
+    const accepted = prices.length < 3
+      ? prices
+      : prices.filter((price) => price >= center * 0.5 && price <= center * 1.8);
+    return median(accepted.length ? accepted : prices);
+  });
+  return {
+    model_floor: valid.length ? Math.min(...valid.map((offer) => offer.price)) : 0,
+    fair_price: marketPrices.length ? median(marketPrices) : 0,
+    markets: [...grouped].map(([market, prices]) => [market, median(prices)] as [string, number]),
+  };
+}
+
+export async function fairPrice(
+  env: Env,
+  item: {
+    id?: string;
+    collection: string;
+    model: string;
+    backdrop: string;
+    backdrop_rarity?: number;
+    pattern?: string;
+    offers?: Offer[];
+    floors?: Record<string, number>;
+  },
+) {
   const rows = (await env.DB.prepare(
     `SELECT id, market, model, backdrop, pattern, price_gram FROM listings
-     WHERE collection = ? AND listed_at > unixepoch() - 3600 ORDER BY listed_at DESC LIMIT 1000`,
-  ).bind(item.collection).all<any>()).results.filter((r) => r.id !== item.id);
-  const floors = new Map<string, number>();
-  for (const r of rows) {
-    if (r.model === item.model) floors.set(r.market, Math.min(floors.get(r.market) ?? Infinity, r.price_gram));
+     WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 3600 ORDER BY price_gram ASC LIMIT 100`,
+  ).bind(item.collection, item.model).all<ListingPrice>()).results.filter((row) => row.id !== item.id);
+  const byId = new Map<string, Offer>();
+  for (const row of rows) byId.set(row.id, { id: row.id, market: row.market, price: Number(row.price_gram), backdrop: row.backdrop });
+  for (const offer of item.offers || []) {
+    if (offer.id !== item.id && offer.price > 0) byId.set(offer.id, offer);
   }
-  // свежие цены, присланные парсером, важнее старых из базы
-  for (const [market, price] of Object.entries((item as any).floors || {})) {
-    if (Number(price) > 0) floors.set(market, Number(price));
+  for (const [market, price] of Object.entries(item.floors || {})) {
+    if (Number(price) > 0 && ![...byId.values()].some((offer) => offer.market === market)) {
+      byId.set(`cached-${market}`, { id: `cached-${market}`, market, price: Number(price) });
+    }
   }
-  if (!floors.size) return null;
-  const base = [...floors.values()].reduce((a, b) => a + b, 0) / floors.size;
-  // надбавка за фон: во сколько раз лоты с этим фоном дороже обычных (нужно от 5 лотов)
-  const same = rows.filter((r) => r.backdrop === item.backdrop).map((r) => r.price_gram);
-  const k = same.length >= 5 ? Math.min(3, Math.max(1, median(same) / median(rows.map((r) => r.price_gram)))) : 1;
-  const symbol = rows.filter((r) => r.pattern === item.pattern).map((r) => r.price_gram);
-  const patternK = symbol.length >= 5 ? Math.min(2, Math.max(1, median(symbol) / median(rows.map((r) => r.price_gram)))) : 1;
-  return { price: base * k * patternK, base, backdropK: k, patternK, markets: [...floors] };
+
+  const offers = [...byId.values()];
+  const base = fairSamples(offers);
+  if (!base.model_floor) return null;
+
+  const rareBackdrop = (Number(item.backdrop_rarity) > 0 && Number(item.backdrop_rarity) <= 1.5)
+    || /black|onyx/i.test(item.backdrop);
+  let exact = { model_floor: 0, fair_price: 0, markets: [] as [string, number][] };
+  let backdrop_assessed = false;
+  let backdrop_estimated = false;
+  let backdropK = 1;
+  if (rareBackdrop) {
+    const sameBackdrop = offers.filter((offer) => offer.backdrop === item.backdrop);
+    const counts = new Map<string, number>();
+    for (const offer of sameBackdrop) counts.set(offer.market, (counts.get(offer.market) || 0) + 1);
+    const enough = sameBackdrop.filter((offer) => (counts.get(offer.market) || 0) >= 2);
+    exact = fairSamples(enough);
+    if (exact.model_floor) {
+      backdrop_assessed = true;
+    } else {
+      const historical = rows.filter((row) => row.backdrop === item.backdrop).map((row) => Number(row.price_gram));
+      const all = rows.map((row) => Number(row.price_gram));
+      if (historical.length >= 5 && all.length >= 5) {
+        backdropK = Math.min(3, Math.max(1, median(historical) / median(all)));
+      }
+      backdrop_estimated = true;
+    }
+  }
+  const pattern = rows.filter((row) => item.pattern && row.pattern === item.pattern).map((row) => Number(row.price_gram));
+  const allPrices = rows.map((row) => Number(row.price_gram));
+  const patternK = pattern.length >= 5 && allPrices.length >= 5
+    ? Math.min(2, Math.max(1, median(pattern) / median(allPrices))) : 1;
+  const fair_price = (backdrop_assessed ? exact.fair_price : base.fair_price * backdropK) * patternK;
+  return {
+    price: fair_price,
+    fair_price,
+    model_floor: base.model_floor,
+    backdrop_floor: backdrop_assessed ? exact.model_floor : 0,
+    base: base.fair_price,
+    backdropK,
+    patternK,
+    backdrop_assessed,
+    backdrop_estimated,
+    markets: backdrop_assessed ? exact.markets : base.markets,
+  };
 }

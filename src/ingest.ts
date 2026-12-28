@@ -8,6 +8,7 @@ import { marketFloors } from './floors';
 import { loadMono } from './mono';
 import { buildBuyUrl, buildTgNftUrl } from './markets';
 import { flip, realMarket } from './flip';
+import { median } from './profit';
 
 const MAX_ALERTS = 10;
 const COLS = ['id', 'market', 'collection', 'gift_number', 'model', 'model_rarity', 'backdrop', 'backdrop_rarity',
@@ -90,11 +91,26 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
   const data = JSON.stringify(items.map((i: any) => Object.fromEntries(COLS.map((c) => [c,
     c === 'is_monochrome' ? (i[c] ? 1 : 0) : i[c] ?? (c.endsWith('rarity') ? 0 : '')]))));
   const marketFloorsByKey = new Map<string, { collection: string; model: string; market: string; price: number }>();
+  const snapshotSamples = new Map<string, { collection: string; model: string; market: string; offers: Map<string, number> }>();
   for (const item of items) {
+    const offers = real.get(`${item.collection}|${item.model}`) || [];
+    for (const offer of offers) {
+      const key = `${item.collection}\u0000${item.model}\u0000${offer.market}`;
+      const sample = snapshotSamples.get(key) || {
+        collection: item.collection, model: item.model, market: offer.market, offers: new Map<string, number>(),
+      };
+      sample.offers.set(offer.id, offer.price);
+      snapshotSamples.set(key, sample);
+    }
     for (const [market, rawPrice] of Object.entries(item.floors || {})) {
       const price = Number(rawPrice);
       if (!['telegram', 'mrkt', 'portals', 'fragment', 'tonnel'].includes(market) || !Number.isFinite(price) || price <= 0) continue;
       const key = `${item.collection}\u0000${item.model}\u0000${market}`;
+      const sample = snapshotSamples.get(key) || {
+        collection: item.collection, model: item.model, market, offers: new Map<string, number>(),
+      };
+      if (!sample.offers.size) sample.offers.set(`floor-${market}`, price);
+      snapshotSamples.set(key, sample);
       const current = marketFloorsByKey.get(key);
       if (!current || price < current.price) {
         marketFloorsByKey.set(key, { collection: item.collection, model: item.model, market, price });
@@ -111,6 +127,38 @@ export async function ingestListings(env: Env, raw: ListingInput[]) {
          price_gram = excluded.price_gram, updated_at = excluded.updated_at
        WHERE excluded.price_gram != model_market_floors.price_gram`,
     ).bind(JSON.stringify([...marketFloorsByKey.values()])).run();
+  }
+  const snapshots = [...snapshotSamples.values()].map(({ collection, model, market, offers }) => {
+    const prices = [...offers.values()].filter((price) => price > 0);
+    const center = median(prices);
+    const accepted = prices.length < 3
+      ? prices
+      : prices.filter((price) => price >= center * 0.5 && price <= center * 1.8);
+    return {
+      collection, model, market, floor: Math.min(...prices),
+      average: accepted.reduce((sum, price) => sum + price, 0) / accepted.length,
+      count: prices.length,
+    };
+  }).filter((snapshot) => snapshot.count > 0);
+  if (snapshots.length) {
+    try {
+      await env.DB.prepare(
+        `INSERT OR REPLACE INTO price_snapshots
+         (bucket_ts, collection, model, market, floor_gram, avg_gram, lots_count)
+         SELECT CAST(unixepoch() / 3600 AS INTEGER) * 3600,
+           json_extract(value,'$.collection'), json_extract(value,'$.model'), json_extract(value,'$.market'),
+           json_extract(value,'$.floor'), json_extract(value,'$.average'), json_extract(value,'$.count')
+         FROM json_each(?) WHERE NOT EXISTS (
+           SELECT 1 FROM price_snapshots p
+           WHERE p.bucket_ts = CAST(unixepoch() / 3600 AS INTEGER) * 3600
+             AND p.collection = json_extract(value,'$.collection')
+             AND p.model = json_extract(value,'$.model')
+             AND p.market = json_extract(value,'$.market')
+         )`,
+      ).bind(JSON.stringify(snapshots)).run();
+    } catch (error) {
+      console.error('price snapshot write failed', String(error));
+    }
   }
   await env.DB.prepare(
     `INSERT INTO listings (${COLS.join(',')})

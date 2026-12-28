@@ -1,22 +1,45 @@
-// Настоящий флор модели: два самых дешёвых активных лота на Portals и MRKT, кэш 3 минуты.
+// Минимум и нижние активные лоты модели на подключённых площадках, кэш 3 минуты.
 import type { Env } from './auth';
 import { fragmentLots } from './fragfloor';
 import type { ListingInput } from './filters';
 
-export type Offer = { id: string; market: 'telegram' | 'mrkt' | 'portals' | 'fragment' | 'tonnel'; price: number };
+export type Offer = {
+  id: string; market: 'telegram' | 'mrkt' | 'portals' | 'fragment' | 'tonnel'; price: number; number?: number;
+};
 const keyOf = (i: ListingInput) => `${i.collection}|${i.model}`;
 
 async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
   const offers: Offer[] = [];
+  const recent = await env.DB.prepare(
+    `SELECT id, market, price_gram AS price, gift_number AS number FROM (
+       SELECT id, market, price_gram, gift_number,
+         ROW_NUMBER() OVER (PARTITION BY market ORDER BY price_gram ASC) AS rank
+       FROM listings
+       WHERE collection = ? AND model = ? AND listed_at > unixepoch() - 3600
+     ) WHERE rank <= 5`,
+  ).bind(i.collection, i.model).all<{ id: string; market: Offer['market']; price: number; number: number }>();
+  for (const row of recent.results || []) {
+    offers.push({ id: row.id, market: row.market, price: Number(row.price), number: Number(row.number) });
+  }
+  const tonnel = await env.DB.prepare(
+    `SELECT price_gram FROM model_market_floors
+     WHERE collection = ? AND model = ? AND market = 'tonnel' AND updated_at > unixepoch() - 86400`,
+  ).bind(i.collection, i.model).first<{ price_gram: number }>();
+  if (tonnel && Number(tonnel.price_gram) > 0) {
+    offers.push({ id: `tonnel-${i.collection}-${i.model}`, market: 'tonnel', price: Number(tonnel.price_gram) });
+  }
   if (env.PORTALS_AUTH) {
     try {
       const auth = env.PORTALS_AUTH.startsWith('tma ') ? env.PORTALS_AUTH : `tma ${env.PORTALS_AUTH}`;
-      const res = await fetch('https://portal-market.com/api/nfts/search?offset=0&limit=2&sort_by=price+asc&status=listed'
+      const res = await fetch('https://portal-market.com/api/nfts/search?offset=0&limit=5&sort_by=price+asc&status=listed'
         + `&filter_by_collections=${encodeURIComponent(i.collection)}&filter_by_models=${encodeURIComponent(i.model)}`,
       { headers: { Authorization: auth, 'User-Agent': 'Mozilla/5.0' } });
       if (res.ok) {
         for (const g of ((await res.json()) as any).results || []) {
-          offers.push({ id: `portals-${g.id}`, market: 'portals', price: Number(g.price) });
+          offers.push({
+            id: `portals-${g.id}`, market: 'portals', price: Number(g.price),
+            number: Number(g.external_collection_number || g.tg_id || 0) || undefined,
+          });
         }
       }
     } catch (error) { console.error('portals floor', String(error)); }
@@ -28,18 +51,23 @@ async function lookup(env: Env, i: ListingInput): Promise<Offer[]> {
         headers: { 'Content-Type': 'application/json', Authorization: env.MRKT_TOKEN, Referer: 'https://cdn.tgmrkt.io/' },
         body: JSON.stringify({
           collectionNames: [i.collection], modelNames: [i.model], backdropNames: [], symbolNames: [],
-          ordering: 'Price', lowToHigh: true, count: 2, cursor: '',
+          ordering: 'Price', lowToHigh: true, count: 5, cursor: '',
         }),
       });
       if (res.ok) {
         for (const g of ((await res.json()) as any).gifts || []) {
-          offers.push({ id: `mrkt-${g.id}`, market: 'mrkt', price: Number(g.salePrice) / 1e9 });
+          offers.push({
+            id: `mrkt-${g.id}`, market: 'mrkt', price: Number(g.salePrice) / 1e9,
+            number: Number(g.number || g.giftNumber || 0) || undefined,
+          });
         }
       }
     } catch (error) { console.error('mrkt floor', String(error)); }
   }
   try {
-    for (const l of await fragmentLots(i.collection, { model: i.model })) offers.push({ id: l.id, market: 'fragment', price: l.price });
+    for (const l of await fragmentLots(i.collection, { model: i.model })) {
+      offers.push({ id: l.id, market: 'fragment', price: l.price, number: l.number });
+    }
   } catch (error) { console.error('fragment floor', String(error)); }
   return offers.filter((o) => o.price > 0);
 }
@@ -50,6 +78,14 @@ export async function marketFloors(
   options: { persistCache?: boolean } = {},
 ): Promise<Map<string, Offer[]>> {
   const wanted = new Map(items.filter((i) => !['Fragment Lot', 'Unknown', ''].includes(i.model)).map((i) => [keyOf(i), i]));
+  const excluded = new Map<string, { ids: Set<string>; numbers: Set<number> }>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const values = excluded.get(key) || { ids: new Set<string>(), numbers: new Set<number>() };
+    if (item.id) values.ids.add(item.id);
+    if (item.gift_number) values.numbers.add(item.gift_number);
+    excluded.set(key, values);
+  }
   const result = new Map<string, Offer[]>();
   try {
     const cached = await env.DB.prepare(
@@ -81,6 +117,11 @@ export async function marketFloors(
     } catch (error) {
       console.error('floor cache write failed', String(error));
     }
+  }
+  for (const [key, offers] of result) {
+    const values = excluded.get(key);
+    if (values) result.set(key, offers.filter((offer) =>
+      !values.ids.has(offer.id) && !(offer.number && values.numbers.has(offer.number))));
   }
   return result;
 }

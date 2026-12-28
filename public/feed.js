@@ -45,6 +45,8 @@
       <div class="card detail-card">
         ${row('Площадка', labels[item.market] || item.market)}
         ${row('Цена', units(item.price_gram))}
+        ${row('Минимум модели', Number(item.model_floor) > 0 ? units(item.model_floor) : 'Нет данных')}
+        ${row('Справедливая цена модели', Number(item.fair_price) > 0 ? units(item.fair_price) : 'Нет данных')}
         ${row('Модель', rarity(item.model, item.model_rarity))}
         ${row('Фон', rarity(item.backdrop, item.backdrop_rarity))}
         ${row('Узор', rarity(item.pattern, item.pattern_rarity))}
@@ -84,7 +86,10 @@
           ? row(labels[price.market] || price.market, units(val)) : '';
       }).join('');
       out.classList.remove('loading-sheen');
-      out.innerHTML = `<b>Цены на маркетах</b>${priceRows}${dbRows}${(data.factors || []).map((line) => `<p>${esc(line)}</p>`).join('')}`;
+      const backdropNote = data.backdrop_estimated
+        ? `<p>Цена с учётом фона ${esc(data.item?.backdrop || item.backdrop)} — оценка по истории</p>`
+        : Number(data.backdrop_price) > 0 ? `<p>Цена с учётом фона ${esc(data.item?.backdrop || item.backdrop)} — ${units(data.backdrop_price)}</p>` : '';
+      out.innerHTML = `<b>Цены на маркетах</b>${priceRows}${dbRows}${backdropNote}${(data.factors || []).map((line) => `<p>${esc(line)}</p>`).join('')}`;
       const count = Number(data.demand?.sales_7d) || 0;
       const label = count >= 10 ? 'Высокий' : count >= 3 ? 'Средний' : 'Низкий';
       demand.textContent = `Спрос: ${label} · ${count} продаж за 7 дней`;

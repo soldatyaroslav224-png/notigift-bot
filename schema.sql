@@ -137,6 +137,19 @@ CREATE TABLE IF NOT EXISTS listing_views (
 );
 CREATE INDEX IF NOT EXISTS idx_listing_views_listing_id ON listing_views(listing_id);
 
+CREATE TABLE IF NOT EXISTS price_snapshots (
+  bucket_ts INTEGER NOT NULL,
+  collection TEXT NOT NULL,
+  model TEXT NOT NULL,
+  market TEXT NOT NULL,
+  floor_gram REAL NOT NULL,
+  avg_gram REAL NOT NULL,
+  lots_count INTEGER NOT NULL,
+  PRIMARY KEY (bucket_ts, collection, model, market)
+);
+CREATE INDEX IF NOT EXISTS idx_price_snapshots_lookup
+  ON price_snapshots(collection, model, bucket_ts DESC);
+
 CREATE TABLE IF NOT EXISTS chat (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   user_id INTEGER,

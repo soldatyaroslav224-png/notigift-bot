@@ -12,7 +12,7 @@ import { marketFloors } from './floors';
 import { POPULAR_COLLECTIONS } from './catalog';
 import { fetchFragmentPage, parseFragmentPage, syncAllMarkets } from './scrapers';
 import { salesLast7d, salesLast7dForModels } from './card';
-import { evaluate } from './profit';
+import { evaluate, median } from './profit';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -47,6 +47,16 @@ function subscriptionTier(row?: { tier: number; expires_at: number | null } | nu
 
 function isOwner(env: Env, userId: number): boolean {
   return isUserAllowed(env, userId);
+}
+
+async function priceSnapshotsAvailable(env: Env): Promise<boolean> {
+  try {
+    await env.DB.prepare('SELECT 1 FROM price_snapshots LIMIT 1').first();
+    return true;
+  } catch (error) {
+    console.error('price snapshots unavailable; falling back to listings', String(error));
+    return false;
+  }
 }
 
 function validDuration(value: unknown): number | null {
@@ -301,10 +311,74 @@ export default {
         const like = `%${query}%`;
         bindings.push(like, like, like, like);
       }
+      const snapshotsReady = await priceSnapshotsAvailable(env);
+      const snapshotFairPrice = snapshotsReady
+        ? `(SELECT AVG(ps.avg_gram) FROM price_snapshots ps
+           WHERE ps.collection = listings.collection AND ps.model = listings.model
+             AND ps.bucket_ts = (SELECT MAX(ps2.bucket_ts) FROM price_snapshots ps2
+               WHERE ps2.collection = ps.collection AND ps2.model = ps.model AND ps2.market = ps.market))`
+        : 'NULL';
       const listings = await env.DB.prepare(
-        `${sql.replace('SELECT * FROM listings', 'SELECT listings.*, (SELECT COUNT(*) FROM listing_views v WHERE v.listing_id = listings.id) AS views_count FROM listings')} ORDER BY ${orderBy} LIMIT 100`,
+        `${sql.replace('SELECT * FROM listings', `SELECT listings.*,
+          (SELECT COUNT(*) FROM listing_views v WHERE v.listing_id = listings.id) AS views_count,
+          COALESCE(
+            ${snapshotFairPrice},
+            (SELECT AVG(market_avg) FROM (
+              SELECT AVG(l2.price_gram) AS market_avg FROM listings l2
+              WHERE l2.collection = listings.collection AND l2.model = listings.model
+                AND l2.listed_at > unixepoch() - 3600 GROUP BY l2.market
+            ))
+          ) AS fair_price FROM listings`)} ORDER BY ${orderBy} LIMIT 100`,
       ).bind(...bindings).all<any>();
       const items = listings.results || [];
+      const rareItems = items.filter((item) =>
+        (Number(item.backdrop_rarity) > 0 && Number(item.backdrop_rarity) <= 1.5)
+        || /black|onyx/i.test(String(item.backdrop)),
+      );
+      if (rareItems.length) {
+        const backdropRows = await env.DB.prepare(
+          `SELECT l.collection, l.model, l.backdrop, l.market,
+             AVG(l.price_gram) AS avg_price, COUNT(*) AS history_count,
+             SUM(CASE WHEN l.listed_at > unixepoch() - 3600 THEN 1 ELSE 0 END) AS active_count,
+             AVG(CASE WHEN l.listed_at > unixepoch() - 3600 THEN l.price_gram END) AS active_avg
+           FROM listings l
+           JOIN (SELECT DISTINCT json_extract(value,'$.collection') AS collection,
+                   json_extract(value,'$.model') AS model FROM json_each(?)) wanted
+             ON wanted.collection = l.collection AND wanted.model = l.model
+           WHERE l.listed_at > unixepoch() - 2592000
+           GROUP BY l.collection, l.model, l.backdrop, l.market`,
+        ).bind(JSON.stringify(rareItems.map((item) => ({
+          collection: item.collection, model: item.model,
+        })))).all<any>();
+        const byModel = new Map<string, any[]>();
+        for (const row of backdropRows.results || []) {
+          const key = `${row.collection}\u0000${row.model}`;
+          (byModel.get(key) || byModel.set(key, []).get(key)!).push(row);
+        }
+        for (const item of rareItems) {
+          const rows = byModel.get(`${item.collection}\u0000${item.model}`) || [];
+          const exact = rows.filter((row) => row.backdrop === item.backdrop && Number(row.active_count) >= 3);
+          if (exact.length) {
+            item.fair_price = median(exact.map((row) => Number(row.active_avg)).filter((price) => price > 0));
+            item.backdrop_price = item.fair_price;
+            item.backdrop_price_kind = 'exact';
+            continue;
+          }
+          const backdropRowsForItem = rows.filter((row) => row.backdrop === item.backdrop);
+          const totalHistory = rows.reduce((sum, row) => sum + Number(row.history_count), 0);
+          const backdropHistory = backdropRowsForItem.reduce((sum, row) => sum + Number(row.history_count), 0);
+          const base = Number(item.fair_price) || 0;
+          if (base > 0 && backdropHistory >= 5 && totalHistory >= 5) {
+            const modelAverage = rows.reduce((sum, row) => sum + Number(row.avg_price) * Number(row.history_count), 0) / totalHistory;
+            const backdropAverage = backdropRowsForItem.reduce(
+              (sum, row) => sum + Number(row.avg_price) * Number(row.history_count), 0,
+            ) / backdropHistory;
+            item.fair_price = base * Math.min(3, Math.max(1, backdropAverage / modelAverage));
+          }
+          item.backdrop_price = Number(item.fair_price) || 0;
+          item.backdrop_price_kind = 'estimated';
+        }
+      }
       const salesByModel = await salesLast7dForModels(env, items.map((item) => ({
         collection: String(item.collection),
         model: String(item.model),
@@ -391,10 +465,22 @@ export default {
       const stats = await env.DB.prepare(
         'SELECT COUNT(*) AS cnt, COALESCE(SUM(price_gram), 0) AS vol, COALESCE(AVG(price_gram), 0) AS avg_p FROM sales WHERE sold_at >= ?',
       ).bind(since).first<{ cnt: number; vol: number; avg_p: number }>();
-      const floors = await env.DB.prepare(
-        `SELECT market, CAST((listed_at - ?) / ? AS INTEGER) AS bucket, MIN(model_floor) AS value
-         FROM listings WHERE listed_at >= ? AND model_floor > 0 GROUP BY market, bucket`,
-      ).bind(since, step, since).all<{ market: string; bucket: number; value: number }>();
+      const snapshotsReady = await priceSnapshotsAvailable(env);
+      const snapshotCount = snapshotsReady
+        ? await env.DB.prepare(
+          'SELECT COUNT(*) AS cnt FROM price_snapshots WHERE bucket_ts >= ?',
+        ).bind(since).first<{ cnt: number }>()
+        : null;
+      const hasEnoughSnapshots = Number(snapshotCount?.cnt || 0) >= Math.min(6, bucketCount);
+      const floors = hasEnoughSnapshots
+        ? await env.DB.prepare(
+          `SELECT market, CAST((bucket_ts - ?) / ? AS INTEGER) AS bucket, MIN(floor_gram) AS value
+           FROM price_snapshots WHERE bucket_ts >= ? AND floor_gram > 0 GROUP BY market, bucket`,
+        ).bind(since, step, since).all<{ market: string; bucket: number; value: number }>()
+        : await env.DB.prepare(
+          `SELECT market, CAST((listed_at - ?) / ? AS INTEGER) AS bucket, MIN(model_floor) AS value
+           FROM listings WHERE listed_at >= ? AND model_floor > 0 GROUP BY market, bucket`,
+        ).bind(since, step, since).all<{ market: string; bucket: number; value: number }>();
       const salesSeries = await env.DB.prepare(
         `SELECT CAST((sold_at - ?) / ? AS INTEGER) AS bucket, COUNT(*) AS count
          FROM sales WHERE sold_at >= ? GROUP BY bucket`,
@@ -463,10 +549,14 @@ export default {
       const g = (x: number) => `${x.toFixed(2)} GRAM · ⭐️ ${stars(x)}`;
       const factors = finalEstimate ? [
         `Примерная цена: ${g(value)}`,
+        q ? `Минимум модели (реальный лот): ${g(q.model_floor)}` : '',
+        q ? `Справедливая цена модели: ${g(q.fair_price)}` : '',
         nice ? `Красивый номер #${n}: добавлено 15% (условно)` : '',
         `Выставлять на продажу: ${g(value * 0.99)}`,
         `Окуп, если купить дешевле: ${g(value * 0.92)}`,
         `Самый дешёвый такой лот: ${g(q?.cheapest ?? Math.min(...Object.values(floors)))}`,
+        q?.backdrop_assessed ? `Цена с учётом фона ${item.backdrop}: точные активные лоты` : '',
+        q?.backdrop_estimated ? `Цена с учётом фона ${item.backdrop}: оценка по истории` : '',
         q ? `Совпадение: ${q.level} · ${Object.keys(q.floors).join(', ')}` : 'Оценка по доступным ценам маркетов',
       ].filter(Boolean) : ['Не удалось найти цену: нет активных лотов даже по коллекции'];
       let verdict;
@@ -481,6 +571,9 @@ export default {
       }
       return json({
         item, floors, factors, estimate: finalEstimate, market_prices: marketPrices,
+        model_floor: q?.model_floor || 0, fair_price: q?.fair_price || 0,
+        backdrop_price: q?.backdrop_assessed ? q.backdrop_floor : null,
+        backdrop_estimated: Boolean(q?.backdrop_estimated),
         demand: { sales_7d: salesCount7d },
         prices_available: Object.keys(floors).length > 0,
         ...(verdict ? { verdict } : {}),

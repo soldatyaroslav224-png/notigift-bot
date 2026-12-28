@@ -129,6 +129,9 @@ function renderFeed(items) {
     const floor = base > 0
       ? `<div class="floor-bar ${barClass}"><span>Флор ${scope} ${fmt(base)}${state.card.collectionFloor && item.model_floor && item.collection_floor ? ` · коллекция ${fmt(item.collection_floor)}` : ''}</span><b>${escapeHtml(pct)}</b></div>`
       : '';
+    const fairPriceLine = Number(item.fair_price) > 0
+      ? `<div class="floor-bar"><span>${item.backdrop_price_kind ? `Цена с учётом фона ${escapeHtml(item.backdrop)}` : 'Справедливая цена модели'} ${fmt(item.fair_price)}</span><b>${item.backdrop_price_kind === 'exact' ? 'точные лоты' : item.backdrop_price_kind === 'estimated' ? 'оценка' : 'по нижним лотам'}</b></div>`
+      : '';
     const buyUrl = /^https:\/\//i.test(item.buy_url || '') ? item.buy_url : '#';
     return `<article class="gift-card">
       <div class="gift-top"><div class="gift-thumb">${image}</div><div class="gift-meta">
@@ -137,7 +140,7 @@ function renderFeed(items) {
         <div class="listing-age">${age}</div>
         <div class="gift-traits">${escapeHtml(item.model)} · ${escapeHtml(item.backdrop)} · ${escapeHtml(item.pattern)}</div>
         <div class="gift-price-row"><div><div class="price-main">${localStorage.getItem('unit') === 'stars' ? `${Math.round(item.price_gram * state.rates.gram_to_stars).toLocaleString('ru-RU')} <span class="price-unit">⭐️</span>` : `${fmt(item.price_gram)} <span class="price-unit">GRAM</span>`}</div><div class="price-sub">${secondary.join(' · ')}</div></div><a class="buy-btn" href="${escapeHtml(buyUrl)}" target="_blank" rel="noopener noreferrer">Купить</a></div>
-      </div></div>${floor}${verdict?.kind === 'okup' ? `<div class="verdict-strip good"><b>${verdictTitle}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}</article>`;
+      </div></div>${floor}${fairPriceLine}${verdict?.kind === 'okup' ? `<div class="verdict-strip good"><b>${verdictTitle}</b><span>${escapeHtml(verdict.text)}</span></div>` : ''}</article>`;
   }).join('');
   window.bindImageFallback(list);
 }
