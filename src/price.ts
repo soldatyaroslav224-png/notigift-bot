@@ -45,12 +45,13 @@ export async function quoteMonochrome(
   item: { id?: string; gift_number?: number; collection: string; model: string; backdrop: string },
 ) {
   const filter = { model: item.model, backdrop: item.backdrop };
-  const [mrktOffers, portalsOffers, fragmentOffers, listings] = await Promise.all([
+  const [mrktOffers, portalsOffers, fragmentOffers, tonnelOffers, listings] = await Promise.all([
     mrkt(env, item.collection, filter).catch((error) => { console.error('mrkt monochrome quote', String(error)); return []; }),
     portals(env, item.collection, filter).catch((error) => { console.error('portals monochrome quote', String(error)); return []; }),
     fragmentLots(item.collection, filter).then((lots) => lots.map((lot) => ({
       id: lot.id, market: 'fragment', price: lot.price, number: lot.number,
     }))).catch((error) => { console.error('fragment monochrome quote', String(error)); return []; }),
+    tonnel(item.collection, filter).catch((error) => { console.error('tonnel monochrome quote', String(error)); return []; }),
     env.DB.prepare(
       `SELECT id, market, price_gram AS price, gift_number AS number FROM listings
        WHERE collection = ? AND model = ? AND backdrop = ? AND listed_at > unixepoch() - 3600
@@ -59,7 +60,7 @@ export async function quoteMonochrome(
       .all<MarketOffer>(),
   ]);
   const offers = [...new Map(
-    [...mrktOffers, ...portalsOffers, ...fragmentOffers, ...(listings.results || [])]
+    [...mrktOffers, ...portalsOffers, ...fragmentOffers, ...tonnelOffers, ...(listings.results || [])]
       .filter((offer) => offer.id !== item.id && !(offer.number && offer.number === item.gift_number))
       .map((offer) => [offer.id, offer]),
   ).values()];
@@ -78,6 +79,53 @@ async function portals(env: Env, collection: string, f: Filter): Promise<MarketO
   return (((await res.json()) as any).results || []).map((gift: any) => ({
     id: `portals-${gift.id}`, market: 'portals', price: Number(gift.price),
     number: Number(gift.external_collection_number || gift.tg_id || 0) || undefined,
+  })).filter((offer: MarketOffer) => offer.price > 0);
+}
+
+function tonnelTitle(value: string) {
+  return value.replace(/\w+(?:'\w+)?/g, (word) => word[0].toUpperCase() + word.slice(1));
+}
+
+function tonnelPrefix(value: string) {
+  return `^${tonnelTitle(value.trim()).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} \\(`;
+}
+
+async function tonnel(collection: string, f: Filter): Promise<MarketOffer[]> {
+  const filter: Record<string, unknown> = {
+    price: { $exists: true },
+    buyer: { $exists: false },
+    asset: 'TON',
+    refunded: { $ne: true },
+    export_at: { $exists: true },
+    gift_name: tonnelTitle(collection.trim()),
+  };
+  if (f.model) filter.model = { $regex: tonnelPrefix(f.model) };
+  if (f.backdrop) filter.backdrop = { $regex: tonnelPrefix(f.backdrop) };
+  const response = await fetch('https://gifts2.tonnel.network/api/pageGifts', {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Origin: 'https://market.tonnel.network',
+      Referer: 'https://market.tonnel.network/',
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+    },
+    body: JSON.stringify({
+      filter: JSON.stringify(filter),
+      limit: 5,
+      page: 1,
+      sort: '{"price":1,"gift_id":-1}',
+      ref: 0,
+      user_auth: '',
+      price_range: 0,
+    }),
+  });
+  if (!response.ok) return [];
+  const gifts = await response.json() as any[];
+  return gifts.map((gift) => ({
+    id: `tonnel-${gift.gift_id || gift._id || `${gift.gift_name}-${gift.gift_num}`}`,
+    market: 'tonnel',
+    price: Number(gift.price),
+    number: Number(gift.gift_num) || undefined,
   })).filter((offer: MarketOffer) => offer.price > 0);
 }
 
