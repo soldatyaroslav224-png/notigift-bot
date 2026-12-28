@@ -170,7 +170,12 @@ def main():
                         if is_match:
                             hits.append(backdrop_name)
                         if (name, backdrop_name) in examples:
-                            checked_examples[(name, backdrop_name)].append(is_match)
+                            checked_examples[(name, backdrop_name)].append({
+                                "collection": gift,
+                                "match": is_match,
+                                "delta_e": round(delta_e(tone[0], backdrop), 2) if tone else None,
+                                "dominant_share": round(tone[1], 3) if tone else 0,
+                            })
                     if hits:
                         out.setdefault(gift, {})[name] = hits
                     elif tone and len(nonmono_examples) < 6:
@@ -188,9 +193,17 @@ def main():
     count = sum(len(backdrops) for models in out.values() for backdrops in models.values())
     print("Всего найдено монохромов:", count)
     for (model, backdrop), results in sorted(checked_examples.items()):
-        state = "true" if any(results) else "false" if results else "не найдено"
+        state = "true" if any(result["match"] for result in results) else "false" if results else "не найдено"
         print(f"Проверка {model} + {backdrop}: {state}")
-    failed_examples = [pair for pair, results in checked_examples.items() if results and not any(results)]
+        for result in results:
+            print(
+                f"  {result['collection']}: ΔE={result['delta_e']} "
+                f"основной кластер={result['dominant_share']:.1%}"
+            )
+    failed_examples = [
+        pair for pair, results in checked_examples.items()
+        if results and not any(result["match"] for result in results)
+    ]
     if failed_examples:
         raise SystemExit(f"Ожидаемые монохромы не прошли ΔE-порог: {failed_examples}")
     for collection, model in nonmono_examples[:2]:
