@@ -9,7 +9,7 @@ from pathlib import Path
 
 API = "https://api.changes.tg"
 DELTA_E_LIMIT = 23
-MODEL_CLUSTER_RADIUS = 12
+MODEL_CLUSTER_RADIUS = 18
 q = lambda s: urllib.parse.quote(s, safe="")
 
 
@@ -49,12 +49,27 @@ def dominant_model_tone(pixels):
     if not pixels:
         return None
 
-    step = 8
+    step = 4
     bins = {}
     for pixel in pixels:
         key = tuple(round(channel / step) for channel in pixel)
         bins[key] = bins.get(key, 0) + 1
-    best_key = max(bins, key=bins.get)
+
+    radius_bins = math.ceil(MODEL_CLUSTER_RADIUS / step)
+    best_key, best_count = None, 0
+    for key in bins:
+        count = 0
+        for dl in range(-radius_bins, radius_bins + 1):
+            for da in range(-radius_bins, radius_bins + 1):
+                for db in range(-radius_bins, radius_bins + 1):
+                    neighbor = (key[0] + dl, key[1] + da, key[2] + db)
+                    if neighbor not in bins:
+                        continue
+                    center = tuple(part * step for part in neighbor)
+                    if delta_e(tuple(part * step for part in key), center) <= MODEL_CLUSTER_RADIUS:
+                        count += bins[neighbor]
+        if count > best_count:
+            best_key, best_count = key, count
     center = tuple(part * step for part in best_key)
     cluster = [pixel for pixel in pixels if delta_e(pixel, center) <= MODEL_CLUSTER_RADIUS]
     share = len(cluster) / len(pixels)
